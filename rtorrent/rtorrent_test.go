@@ -84,6 +84,9 @@ func TestMulticallByHash(t *testing.T) {
 <value><array><data><value><string>a name</string></value></data></array></value>
 <value><struct><member><name>foo</name><value><string>bar</string></value></member></struct></value>
 </data></array></value></param></params></methodResponse>`
+		stringReply = `<?xml version="1.0"?><methodResponse><params><param><value><string>a name</string></value></param></params>
+</methodResponse>`
+		nameEntry = `<value><array><data><value><string>a name</string></value></data></array></value>`
 	)
 
 	tests := []struct {
@@ -96,6 +99,8 @@ func TestMulticallByHash(t *testing.T) {
 		{name: "values are unwrapped in order", reply: okReply, want: []any{testName, int64(1)}},
 		{name: "a fault on one method fails the call", reply: faultReply, wantFault: "Could not find info-hash."},
 		{name: "result count mismatch", reply: shortReply, wantErr: ErrBadData},
+		{name: "too many results", reply: fmt.Sprintf(multicallReply, strings.Repeat(nameEntry, 3)), wantErr: ErrBadData},
+		{name: "reply isn't a list", reply: stringReply, wantErr: ErrBadData},
 		{name: "a struct without faultCode is not a fault", reply: structReply, wantErr: ErrBadData},
 	}
 
