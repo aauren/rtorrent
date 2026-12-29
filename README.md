@@ -83,6 +83,23 @@ on [pkg.go.dev](https://pkg.go.dev/github.com/aauren/rtorrent/rtorrent).
 `DownloadService.DownloadDetails()` fetches any set of `d.*` commands for one info-hash in a single
 `system.multicall`, which is a lot cheaper than one call per field once you're polling.
 
+If all you need is how many downloads there are, `DownloadService.ViewSize()` counts the ones in a
+view without fetching their hashes, and `DownloadService.ViewSizes()` does it for several views in
+one request, though it fails as a whole if any one of them does. Any view that rTorrent knows works,
+including custom ones, and the one that `DownloadService.All()` lists is named `default`.
+
+Not every rTorrent will run every command, so check for that with `errors.Is()`.
+`rtorrent.ErrUnsupportedMethod` means that the command isn't available over XML-RPC (rTorrent may
+still have it). `rtorrent.ErrMethodRefused` means that rTorrent refused to run it, usually because
+v0.16.9 or later turns down commands like `view.size` on an untrusted connection (through
+ruTorrent's `httprpc` plugin, for instance). These aren't only for view sizes, and what you fall
+back to is up to you.
+
+`DownloadService.DownloadDetails()` matches `rtorrent.ErrUnsupportedMethod` for an unavailable
+command, but the `WithDetails` methods, like `DownloadService.DownloadWithDetails()`, don't. Any
+other fault, like the one for an unknown view, can be read with `errors.As()` into an
+`xmlrpc.FaultError` (from `github.com/kolo/xmlrpc`), which has the code and the message.
+
 `SystemService` covers rTorrent as a whole (its version, `directory.default`, and the global
 throttles), `DownloadService.LoadRaw()` adds a download from the bytes of a `.torrent` file, and
 `DownloadService.SetPriority()` and `FileService.SetPriority()` set download and file priorities.
