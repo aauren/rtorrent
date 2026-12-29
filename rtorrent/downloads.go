@@ -91,6 +91,41 @@ func (s *DownloadService) ViewSize(view string) (int, error) {
 	return size, nil
 }
 
+// ViewSizes retrieves the number of downloads in each view with a single request, returning one size per view in the
+// order given. If any one of them fails the whole call does, so it never returns only some of the sizes.
+// ErrUnsupportedMethod can mean that either system.multicall or view.size isn't available, so try ViewSize before
+// giving up on sizes.
+func (s *DownloadService) ViewSizes(views ...string) ([]int, error) {
+	if len(views) == 0 {
+		return []int{}, nil
+	}
+
+	// We don't use multicallEntryFor here because it would split a view's name on commas
+	calls := make([]multicallEntry, 0, len(views))
+	for _, view := range views {
+		calls = append(calls, multicallEntry{MethodName: viewSize, Params: []any{"", view}})
+	}
+
+	results, err := multicall(s.C, calls)
+	if err != nil {
+		return nil, err
+	}
+
+	sizes := make([]int, 0, len(views))
+	for i, result := range results {
+		v, err := multicallValue(result)
+		if err != nil {
+			return nil, fmt.Errorf("%s of view %q: %w", viewSize, views[i], err)
+		}
+		size, err := strictIntFromAny(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s of view %q: %w", viewSize, views[i], err)
+		}
+		sizes = append(sizes, size)
+	}
+	return sizes, nil
+}
+
 // DownloadWithDetails retrieves a list of downloads from rTorrent along with additional details as specified by the commands slice.
 func (s *DownloadService) DownloadWithDetails(commands []string) ([][]any, error) {
 	return s.C.getSliceSlice(downloadListMultiCall, slices.Concat([]string{"default"}, commands)...)

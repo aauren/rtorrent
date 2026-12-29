@@ -279,12 +279,9 @@ func (c *XMLRPCClient) multicallByHash(infoHash string, methods ...string) ([]an
 		calls = append(calls, multicallEntryFor(infoHash, m))
 	}
 
-	var raw []any
-	if err := c.call("system.multicall", []any{calls}, &raw); err != nil {
+	raw, err := multicall(c, calls)
+	if err != nil {
 		return nil, err
-	}
-	if len(raw) != len(methods) {
-		return nil, fmt.Errorf("%w: system.multicall returned %d results for %d methods", ErrBadData, len(raw), len(methods))
 	}
 
 	out := make([]any, 0, len(raw))
@@ -303,6 +300,22 @@ func (c *XMLRPCClient) multicallByHash(infoHash string, methods ...string) ([]an
 type multicallEntry struct {
 	MethodName string `xmlrpc:"methodName"`
 	Params     []any  `xmlrpc:"params"`
+}
+
+// multicall sends the calls in one request and returns one raw result per call, for the caller to pass to multicallValue
+func multicall(c Client, calls []multicallEntry) ([]any, error) {
+	reply, err := c.Call("system.multicall", calls)
+	if err != nil {
+		return nil, err
+	}
+	results, ok := reply.([]any)
+	if !ok {
+		return nil, fmt.Errorf("%w: system.multicall returned %T instead of a list", ErrBadData, reply)
+	}
+	if len(results) != len(calls) {
+		return nil, fmt.Errorf("%w: system.multicall returned %d results for %d calls", ErrBadData, len(results), len(calls))
+	}
+	return results, nil
 }
 
 // multicallEntryFor turns a d.multicall2-style command into a system.multicall entry so the same "d.custom=label"

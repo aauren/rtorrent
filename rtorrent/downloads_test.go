@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -122,6 +123,130 @@ func TestDownloadServiceViewSizePassesOnFaults(t *testing.T) {
 	require.ErrorAs(t, err, &fault)
 	assert.Equal(t, -506, fault.Code)
 	assert.ErrorContains(t, err, `view.size of view "default": `)
+}
+
+// multicallReply wraps raw system.multicall results, because writeXMLRPC can't nest them and leaves out a zero
+const multicallReply = `<?xml version="1.0"?><methodResponse><params><param><value><array><data>%s</data></array></value></param></params>` +
+	`</methodResponse>`
+
+func TestDownloadServiceViewSizes(t *testing.T) {
+	t.Parallel()
+
+	const (
+		// Newer rTorrent parsers need methodName before params, so we pin the order of the members too
+		wantEntry = `<value><struct><member><name>methodName</name><value><string>view.size</string></value></member>` +
+			`<member><name>params</name><value><array><data><value><string></string></value><value><string>%s</string></value>` +
+			`</data></array></value></member></struct></value>`
+		sizeEntry = `<value><array><data><value><i8>%d</i8></value></data></array></value>`
+	)
+
+	// The comma is there because multicallEntryFor would split a view's name on it
+	views := []string{"other_view", "my,view", "default"}
+	sizes := []int{13, 0, 22}
+	var wantEntries, entries strings.Builder
+	for i, view := range views {
+		fmt.Fprintf(&wantEntries, wantEntry, view)
+		fmt.Fprintf(&entries, sizeEntry, sizes[i])
+	}
+
+	var requests []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading request: %v", err)
+			return
+		}
+		requests = append(requests, string(body))
+		_, _ = fmt.Fprintf(w, multicallReply, entries.String())
+	}))
+	t.Cleanup(s.Close)
+
+	c, err := New(s.URL, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	got, err := (&DownloadService{C: c}).ViewSizes(views...)
+	require.NoError(t, err)
+	assert.Equal(t, sizes, got)
+	require.Len(t, requests, 1)
+	assert.Contains(t, requests[0], `<methodName>system.multicall</methodName><params><param><value><array><data>`+
+		wantEntries.String()+`</data></array></value></param></params>`)
+}
+
+func TestDownloadServiceViewSizesFailures(t *testing.T) {
+	t.Parallel()
+
+	const (
+		badView    = "my_view"
+		size       = `<value><array><data><value><i8>22</i8></value></data></array></value>`
+		stringSize = `<value><array><data><value><string>22</string></value></data></array></value>`
+		faultValue = `<value><struct><member><name>faultCode</name><value><i8>%d</i8></value></member>` +
+			`<member><name>faultString</name><value><string>not today</string></value></member></struct></value>`
+	)
+
+	tests := []struct {
+		name     string
+		reply    string
+		wantErr  error
+		wantCode int
+		wantText string
+	}{
+		{
+			name: "fault on one view", reply: fmt.Sprintf(multicallReply, size+fmt.Sprintf(faultValue, -507)),
+			wantErr: ErrMethodRefused, wantCode: -507, wantText: badView,
+		},
+		{
+			name: "fault on the multicall", reply: `<?xml version="1.0"?><methodResponse><fault>` + fmt.Sprintf(faultValue, -506) + `</fault></methodResponse>`,
+			wantErr: ErrUnsupportedMethod, wantCode: -506, wantText: "system.multicall",
+		},
+		{name: "too few results", reply: fmt.Sprintf(multicallReply, size), wantErr: ErrBadData},
+		{name: "too many results", reply: fmt.Sprintf(multicallReply, size+size+size), wantErr: ErrBadData},
+		{
+			name: "reply isn't a list", reply: `<?xml version="1.0"?><methodResponse><params><param><value><string>nope</string></value></param></params></methodResponse>`,
+			wantErr: ErrBadData, wantText: "instead of a list",
+		},
+		{
+			name: "empty result", reply: fmt.Sprintf(multicallReply, size+`<value><array><data></data></array></value>`),
+			wantErr: ErrBadData, wantText: badView,
+		},
+		{name: "size isn't an integer", reply: fmt.Sprintf(multicallReply, size+stringSize), wantErr: ErrBadData, wantText: badView},
+		{
+			name: "bad size before a fault", reply: fmt.Sprintf(multicallReply, stringSize+fmt.Sprintf(faultValue, -506)),
+			wantErr: ErrBadData, wantText: `view "default"`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			ds := &DownloadService{C: testReplyClient(t, func(w http.ResponseWriter, _ string) {
+				_, _ = io.WriteString(w, tt.reply)
+			})}
+
+			got, err := ds.ViewSizes("default", badView)
+			assert.Nil(t, got, "partial results must not be returned")
+			require.ErrorIs(t, err, tt.wantErr)
+			require.ErrorContains(t, err, tt.wantText)
+			if tt.wantCode != 0 {
+				var fault xmlrpc.FaultError
+				require.ErrorAs(t, err, &fault)
+				assert.Equal(t, tt.wantCode, fault.Code)
+				require.NotErrorIs(t, err, ErrBadData)
+			}
+		})
+	}
+}
+
+func TestDownloadServiceViewSizesWithoutViews(t *testing.T) {
+	t.Parallel()
+
+	// The mock fails the test on any call, so this also proves that we don't make a request
+	ds := &DownloadService{C: NewMockClient(gomock.NewController(t))}
+
+	got, err := ds.ViewSizes()
+	require.NoError(t, err)
+	assert.Equal(t, []int{}, got)
 }
 
 func TestDownloadServiceCountersByInfoHash(t *testing.T) {
