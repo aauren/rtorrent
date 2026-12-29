@@ -4,8 +4,14 @@ package rtorrent
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
+	"net/http/cookiejar"
+	"net/rpc"
+	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/kolo/xmlrpc"
 )
@@ -31,26 +37,51 @@ type Client interface {
 
 // A XMLRPCClient is an rTorrent client.  It can be used to retrieve a variety of statistics from rTorrent.
 type XMLRPCClient struct {
-	xrc *xmlrpc.Client
+	addr       *url.URL
+	httpClient *http.Client
+	cookies    http.CookieJar
+
+	// sendMu covers a request until it's that reply's turn to be read, and readMu covers reading and decoding it, so
+	// that however many calls are queued, we only ever buffer one reply with at most one more request behind it
+	sendMu sync.Mutex
+	readMu sync.Mutex
+	closed atomic.Bool
 }
 
 // New creates a new Client using the input XML-RPC address and an optional transport.  If transport is nil, a default one will be used.
 func New(addr string, transport http.RoundTripper) (Client, error) {
-	xrc, err := xmlrpc.NewClient(addr, transport)
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+
+	u, err := url.Parse(addr)
+	if err != nil {
+		return nil, fmt.Errorf("creating xml-rpc client for %q: %w", addr, err)
+	}
+
+	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return nil, fmt.Errorf("creating xml-rpc client for %q: %w", addr, err)
 	}
 
 	c := &XMLRPCClient{
-		xrc: xrc,
+		addr:       u,
+		httpClient: &http.Client{Transport: transport},
+		cookies:    jar,
 	}
 
 	return c, nil
 }
 
-// Close frees a Client's resources.
+// Close frees a Client's resources. Calls made after it, including another Close, fail with rpc.ErrShutdown.
 func (c *XMLRPCClient) Close() error {
-	return c.xrc.Close()
+	if c.closed.Swap(true) {
+		return rpc.ErrShutdown
+	}
+	if t, ok := c.httpClient.Transport.(*http.Transport); ok {
+		t.CloseIdleConnections()
+	}
+	return nil
 }
 
 // DownloadTotal retrieves the total number of downloaded bytes since rTorrent startup.
@@ -92,10 +123,69 @@ func (c *XMLRPCClient) Call(method string, args ...any) (any, error) {
 // call runs the XML-RPC method and decodes into out, tagging failures with the method name because transport errors
 // on their own give no clue as to which call went wrong
 func (c *XMLRPCClient) call(method string, send any, out any) error {
-	if err := c.xrc.Call(method, send, out); err != nil {
+	if err := c.roundTrip(method, send, out); err != nil {
 		return fmt.Errorf("xml-rpc call %q: %w", method, err)
 	}
 	return nil
+}
+
+// roundTrip makes the HTTP request ourselves rather than through xmlrpc.Client, because that sits on net/rpc, which
+// shuts the whole client down when a single reply fails to decode
+func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
+	resp, err := c.send(method, send)
+	if err != nil {
+		return err
+	}
+	defer c.readMu.Unlock()
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("request error: bad status code - %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+
+	reply := xmlrpc.Response(body)
+	if err := reply.Err(); err != nil {
+		return err
+	}
+	if err := reply.Unmarshal(out); err != nil {
+		return fmt.Errorf("reading body %w", err)
+	}
+	return nil
+}
+
+// send returns once the reply's headers are in and it's our turn to read the body. Unless it fails, it returns with
+// readMu held, and the caller has to close the body and then unlock it.
+func (c *XMLRPCClient) send(method string, args any) (*http.Response, error) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+
+	// We check this under the lock so that calls still queued when the client is closed fail too
+	if c.closed.Load() {
+		return nil, rpc.ErrShutdown
+	}
+
+	req, err := xmlrpc.NewRequest(c.addr.String(), method, args)
+	if err != nil {
+		return nil, err
+	}
+	for _, cookie := range c.cookies.Cookies(c.addr) {
+		req.AddCookie(cookie)
+	}
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	c.cookies.SetCookies(c.addr, resp.Cookies())
+
+	// We take this before letting go of sendMu, otherwise every queued call could have a reply open at once
+	c.readMu.Lock()
+	return resp, nil
 }
 
 // argsToAny widens the string args into the []any the XML-RPC codec expects, prefixed by the lead arguments

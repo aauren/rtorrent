@@ -2,19 +2,30 @@ package rtorrent
 
 import (
 	"encoding/xml"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/rpc"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kolo/xmlrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const testBytes = 1024
+const (
+	testBytes = 1024
+
+	testBadMethod  = "test.bad"
+	testGoodMethod = "test.good"
+
+	truncatedReply = `<?xml version="1.0"?><methodResponse><params><param><value><i8>10`
+)
 
 func TestClientTotalsAndRates(t *testing.T) {
 	t.Parallel()
@@ -185,6 +196,173 @@ func TestMulticallByHashRequiresInfoHash(t *testing.T) {
 	require.ErrorIs(t, err, ErrBadData)
 }
 
+func TestBadReplyOnlyFailsItsOwnCall(t *testing.T) {
+	t.Parallel()
+
+	const (
+		stringReply = `<?xml version="1.0"?><methodResponse><params><param><value><string>a name</string></value></param></params>` +
+			`</methodResponse>`
+		faultReply = `<?xml version="1.0"?><methodResponse><fault><value><struct>
+<member><name>faultCode</name><value><i4>-501</i4></value></member>
+<member><name>faultString</name><value><string>Could not find info-hash.</string></value></member>
+</struct></value></fault></methodResponse>`
+	)
+
+	tests := []struct {
+		name     string
+		status   int
+		reply    string
+		wantText string
+	}{
+		{name: "truncated XML", status: http.StatusOK, reply: truncatedReply},
+		{name: "empty body", status: http.StatusOK},
+		{name: "wrong type for the caller", status: http.StatusOK, reply: stringReply},
+		{name: "fault", status: http.StatusOK, reply: faultReply, wantText: "Could not find info-hash."},
+		{name: "non-2xx status", status: http.StatusBadGateway, wantText: "502"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := testReplyClient(t, func(w http.ResponseWriter, method string) {
+				if method == testBadMethod {
+					w.WriteHeader(tt.status)
+					_, _ = io.WriteString(w, tt.reply)
+					return
+				}
+				assert.NoError(t, writeXMLRPC(w, testBytes))
+			})
+
+			_, err := getIntOrTimeout(c, testBadMethod)
+			require.ErrorContains(t, err, testBadMethod)
+			require.ErrorContains(t, err, tt.wantText)
+
+			got, err := getIntOrTimeout(c, testGoodMethod)
+			require.NoError(t, err, "a bad reply must not break the next call")
+			assert.Equal(t, testBytes, got)
+		})
+	}
+}
+
+func TestBadReplyDoesNotFailCallInFlight(t *testing.T) {
+	t.Parallel()
+
+	badStarted, goodArrived, badReturned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	// The test's context ends before its cleanups run, so a failed test can't leave a handler blocking the server's Close
+	wait := func(ch <-chan struct{}) {
+		select {
+		case <-ch:
+		case <-t.Context().Done():
+		}
+	}
+
+	c := testReplyClient(t, func(w http.ResponseWriter, method string) {
+		if method == testBadMethod {
+			// We send the headers early because the client doesn't start another request until it has them
+			w.(http.Flusher).Flush()
+			close(badStarted)
+			wait(goodArrived)
+			_, _ = io.WriteString(w, truncatedReply)
+			return
+		}
+		close(goodArrived)
+		wait(badReturned)
+		assert.NoError(t, writeXMLRPC(w, testBytes))
+	})
+
+	goodDone := make(chan struct{})
+	var got int
+	var goodErr error
+	go func() {
+		defer close(goodDone)
+		wait(badStarted)
+		got, goodErr = getIntOrTimeout(c, testGoodMethod)
+	}()
+
+	_, err := getIntOrTimeout(c, testBadMethod)
+	close(badReturned)
+	<-goodDone
+
+	require.ErrorContains(t, err, testBadMethod)
+	require.NoError(t, goodErr, "a bad reply must not fail a call that's in flight")
+	assert.Equal(t, testBytes, got)
+}
+
+func TestCookiesAreKeptBetweenCalls(t *testing.T) {
+	t.Parallel()
+
+	var got []string
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Cookie"))
+		w.Header().Set("Set-Cookie", "session=abc")
+		assert.NoError(t, writeXMLRPC(w, testBytes))
+	}))
+	t.Cleanup(s.Close)
+
+	c, err := New(s.URL, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	for range 2 {
+		_, err = c.getInt(testGoodMethod, "")
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []string{"", "session=abc"}, got)
+}
+
+func TestClosedClientReturnsErrShutdown(t *testing.T) {
+	t.Parallel()
+
+	c := testReplyClient(t, func(w http.ResponseWriter, _ string) {
+		assert.NoError(t, writeXMLRPC(w, testBytes))
+	})
+	require.NoError(t, c.Close())
+
+	_, err := getIntOrTimeout(c, testGoodMethod)
+	require.ErrorIs(t, err, rpc.ErrShutdown)
+	require.ErrorIs(t, c.Close(), rpc.ErrShutdown)
+}
+
+func TestQueuedCallsReadOneReplyAtATime(t *testing.T) {
+	t.Parallel()
+
+	const calls = 10
+	sent, reading, release := make(chan struct{}, calls), make(chan struct{}, calls), make(chan struct{})
+	c, err := New("http://rtorrent.test", roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		sent <- struct{}{}
+		body, w := io.Pipe()
+		go func() {
+			assert.NoError(t, writeXMLRPC(w, testBytes))
+			reading <- struct{}{}
+			<-release
+			_ = w.Close()
+		}()
+		return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+	}))
+	require.NoError(t, err)
+
+	var wg sync.WaitGroup
+	for range calls {
+		wg.Go(func() {
+			_, err := getIntOrTimeout(c, testGoodMethod)
+			assert.NoError(t, err)
+		})
+	}
+
+	assert.Eventually(t, func() bool { return len(reading) >= 1 && len(sent) >= 2 }, 2*time.Second, time.Millisecond,
+		"the next request must go out while the first reply is being read")
+	// Nothing signals that the other calls are stuck, so we give them a moment to do something they shouldn't
+	assert.Never(t, func() bool { return len(reading) > 1 || len(sent) > 2 }, 100*time.Millisecond, time.Millisecond,
+		"only one reply may be read at a time, with one more request behind it")
+	close(release)
+	wg.Wait()
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 // testClient stands up an XML-RPC server that asserts the request matches method and wantParams, then replies with out.
 // The returned Client is closed along with the server when the test finishes.
 func testClient(t *testing.T, method string, wantParams []string, out any) Client {
@@ -228,6 +406,47 @@ func testClient(t *testing.T, method string, wantParams []string, out any) Clien
 	})
 
 	return c
+}
+
+// testReplyClient stands up a server that hands each request's method to reply, for tests that need control of the raw reply
+func testReplyClient(t *testing.T, reply func(w http.ResponseWriter, method string)) Client {
+	t.Helper()
+
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var xr xmlrpcRequest
+		if err := xml.NewDecoder(r.Body).Decode(&xr); err != nil {
+			t.Errorf("failed to decode XML-RPC body: %v", err)
+			return
+		}
+		reply(w, xr.MethodName)
+	}))
+	t.Cleanup(s.Close)
+
+	c, err := New(s.URL, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	return c
+}
+
+// getIntOrTimeout gives up on a stuck call, because a broken client can block forever rather than return an error
+func getIntOrTimeout(c Client, method string) (int, error) {
+	type result struct {
+		v   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		v, err := c.getInt(method, "")
+		done <- result{v, err}
+	}()
+
+	select {
+	case r := <-done:
+		return r.v, r.err
+	case <-time.After(5 * time.Second):
+		return 0, errors.New("timed out waiting for the call to return")
+	}
 }
 
 // XML-RPC helper routines and structures
