@@ -1,9 +1,13 @@
 package rtorrent
 
 import (
+	"fmt"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
+	"github.com/kolo/xmlrpc"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -55,6 +59,69 @@ func TestDownloadServiceLists(t *testing.T) {
 			assert.Equal(t, testDownloads, got)
 		})
 	}
+}
+
+func TestDownloadServiceViewSize(t *testing.T) {
+	t.Parallel()
+
+	const customView = "my_view"
+
+	ds := &DownloadService{C: testClient(t, "view.size", []string{"", customView}, 22)}
+
+	got, err := ds.ViewSize(customView)
+	require.NoError(t, err)
+	assert.Equal(t, 22, got)
+}
+
+func TestDownloadServiceViewSizeReplyTypes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		value   string
+		want    int
+		wantErr error
+	}{
+		{name: "empty view", value: "<i8>0</i8>", want: 0},
+		{name: "i4", value: "<i4>22</i4>", want: 22},
+		{name: "string of digits", value: "<string>22</string>", wantErr: ErrBadData},
+		{name: "double", value: "<double>22.0</double>", wantErr: ErrBadData},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			// We write the reply by hand because writeXMLRPC leaves out a zero
+			ds := &DownloadService{C: testReplyClient(t, func(w http.ResponseWriter, _ string) {
+				_, _ = fmt.Fprintf(w, `<?xml version="1.0"?><methodResponse><params><param><value>%s</value></param></params></methodResponse>`,
+					tt.value)
+			})}
+
+			got, err := ds.ViewSize("default")
+			require.ErrorIs(t, err, tt.wantErr)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestDownloadServiceViewSizePassesOnFaults(t *testing.T) {
+	t.Parallel()
+
+	ds := &DownloadService{C: testReplyClient(t, func(w http.ResponseWriter, _ string) {
+		_, _ = io.WriteString(w, `<?xml version="1.0"?><methodResponse><fault><value><struct>
+<member><name>faultCode</name><value><i8>-506</i8></value></member>
+<member><name>faultString</name><value><string>method 'view.size' not defined</string></value></member>
+</struct></value></fault></methodResponse>`)
+	})}
+
+	_, err := ds.ViewSize("default")
+	require.ErrorIs(t, err, ErrUnsupportedMethod)
+	require.NotErrorIs(t, err, ErrBadData)
+	var fault xmlrpc.FaultError
+	require.ErrorAs(t, err, &fault)
+	assert.Equal(t, -506, fault.Code)
+	assert.ErrorContains(t, err, `view.size of view "default": `)
 }
 
 func TestDownloadServiceCountersByInfoHash(t *testing.T) {

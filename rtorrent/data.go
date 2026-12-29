@@ -48,6 +48,18 @@ func intFromAny(data any) (int, error) {
 	}
 }
 
+// strictIntFromAny only takes integers, for replies where any other type means that we'd be guessing at the value
+func strictIntFromAny(data any) (int, error) {
+	switch v := data.(type) {
+	case int:
+		return v, nil
+	case int64:
+		return int(v), nil
+	default:
+		return 0, fmt.Errorf("%w: expected an integer, got %T", ErrBadData, data)
+	}
+}
+
 func timeFromAny(data any) (time.Time, error) {
 	switch v := data.(type) {
 	case int:

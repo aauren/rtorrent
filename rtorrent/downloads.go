@@ -22,6 +22,8 @@ const (
 	// downloadListMultiCall is used in methods which retrieve a list of downloads along with subsequent commands to call on each
 	// See: https://rtorrent-docs.readthedocs.io/en/latest/cmd-ref.html#download-items-and-attributes for more info
 	downloadListMultiCall = "d.multicall2"
+
+	viewSize = "view.size"
 )
 
 // A DownloadService is a wrapper for Client methods which operate on downloads.
@@ -72,6 +74,21 @@ func (s *DownloadService) Leeching() ([]string, error) {
 // Active retrieves a list of active downloads from rTorrent.
 func (s *DownloadService) Active() ([]string, error) {
 	return s.C.getStringSlice(downloadList, "active")
+}
+
+// ViewSize retrieves the number of downloads in a view, which is a lot cheaper than counting a list of their hashes.
+// It takes any view that rTorrent knows, including custom ones, and the view that All lists is named "default".
+func (s *DownloadService) ViewSize(view string) (int, error) {
+	v, err := s.C.Call(viewSize, "", view)
+	if err != nil {
+		return 0, fmt.Errorf("%s of view %q: %w", viewSize, view, err)
+	}
+
+	size, err := strictIntFromAny(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s of view %q: %w", viewSize, view, err)
+	}
+	return size, nil
 }
 
 // DownloadWithDetails retrieves a list of downloads from rTorrent along with additional details as specified by the commands slice.
