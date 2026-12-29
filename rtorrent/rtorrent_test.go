@@ -3,10 +3,12 @@ package rtorrent
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/rpc"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -207,6 +209,7 @@ func TestBadReplyOnlyFailsItsOwnCall(t *testing.T) {
 <member><name>faultString</name><value><string>Could not find info-hash.</string></value></member>
 </struct></value></fault></methodResponse>`
 	)
+	unsupportedReply := strings.Replace(faultReply, "-501", "-506", 1)
 
 	tests := []struct {
 		name     string
@@ -215,10 +218,14 @@ func TestBadReplyOnlyFailsItsOwnCall(t *testing.T) {
 		wantText string
 	}{
 		{name: "truncated XML", status: http.StatusOK, reply: truncatedReply},
+		{
+			name: "truncated fault", status: http.StatusOK, wantText: "reading body",
+			reply: strings.TrimSuffix(unsupportedReply, "</struct></value></fault></methodResponse>"),
+		},
 		{name: "empty body", status: http.StatusOK},
 		{name: "wrong type for the caller", status: http.StatusOK, reply: stringReply},
 		{name: "fault", status: http.StatusOK, reply: faultReply, wantText: "Could not find info-hash."},
-		{name: "non-2xx status", status: http.StatusBadGateway, wantText: "502"},
+		{name: "non-2xx status", status: http.StatusBadGateway, reply: unsupportedReply, wantText: "502"},
 	}
 
 	for _, tt := range tests {
@@ -237,12 +244,97 @@ func TestBadReplyOnlyFailsItsOwnCall(t *testing.T) {
 			_, err := getIntOrTimeout(c, testBadMethod)
 			require.ErrorContains(t, err, testBadMethod)
 			require.ErrorContains(t, err, tt.wantText)
+			require.NotErrorIs(t, err, ErrUnsupportedMethod)
+			require.NotErrorIs(t, err, ErrMethodRefused)
 
 			got, err := getIntOrTimeout(c, testGoodMethod)
 			require.NoError(t, err, "a bad reply must not break the next call")
 			assert.Equal(t, testBytes, got)
 		})
 	}
+}
+
+func TestMethodFaultsMatchSentinels(t *testing.T) {
+	t.Parallel()
+
+	const (
+		fault = `<value><struct><member><name>faultCode</name><value><i8>%d</i8></value></member>` +
+			`<member><name>faultString</name><value><string>%s</string></value></member></struct></value>`
+		wholeReply = `<?xml version="1.0"?><methodResponse><fault>` + fault + `</fault></methodResponse>`
+		entryReply = `<?xml version="1.0"?><methodResponse><params><param><value><array><data>` +
+			`<value><array><data><value><i8>22</i8></value></data></array></value>` + fault +
+			`</data></array></value></param></params></methodResponse>`
+
+		// These name a method we don't call, so that finding ours in the error proves the library put it there
+		unsupportedText = "method 'no.such.method' not defined"
+		refusedText     = "method 'no.such.method' not allowed"
+	)
+
+	direct := func(c Client) error {
+		_, err := c.Call(testBadMethod, "")
+		return err
+	}
+	multicall := func(c Client) error {
+		_, err := c.multicallByHash(testInfoHash, testGoodMethod, testBadMethod)
+		return err
+	}
+	places := []struct {
+		name       string
+		reply      string
+		call       func(Client) error
+		wantMethod string
+	}{
+		{"direct call", wholeReply, direct, testBadMethod},
+		{"multicall entry", entryReply, multicall, testBadMethod},
+		{"multicall itself", wholeReply, multicall, "system.multicall"},
+	}
+
+	tests := []struct {
+		name            string
+		fault           xmlrpc.FaultError
+		wantUnsupported bool
+		wantRefused     bool
+	}{
+		{name: "unsupported", fault: xmlrpc.FaultError{Code: -506, String: unsupportedText}, wantUnsupported: true},
+		{name: "refused", fault: xmlrpc.FaultError{Code: -507, String: refusedText}, wantRefused: true},
+		{name: "other code with unsupported text", fault: xmlrpc.FaultError{Code: -500, String: unsupportedText}},
+		{name: "other code with refused text", fault: xmlrpc.FaultError{Code: -501, String: refusedText}},
+	}
+
+	for _, tt := range tests {
+		for _, p := range places {
+			t.Run(tt.name+"/"+p.name, func(t *testing.T) {
+				t.Parallel()
+
+				c := testReplyClient(t, func(w http.ResponseWriter, _ string) {
+					_, _ = fmt.Fprintf(w, p.reply, tt.fault.Code, tt.fault.String)
+				})
+
+				err := p.call(c)
+				var got xmlrpc.FaultError
+				require.ErrorAs(t, err, &got)
+				assert.Equal(t, tt.fault, got)
+				require.ErrorContains(t, err, p.wantMethod)
+				require.ErrorContains(t, err, tt.fault.String)
+				assert.Equal(t, tt.wantUnsupported, errors.Is(err, ErrUnsupportedMethod), "ErrUnsupportedMethod match")
+				assert.Equal(t, tt.wantRefused, errors.Is(err, ErrMethodRefused), "ErrMethodRefused match")
+			})
+		}
+	}
+}
+
+func TestTimeoutDoesNotMatchSentinels(t *testing.T) {
+	t.Parallel()
+
+	c, err := New("http://rtorrent.test", roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return nil, os.ErrDeadlineExceeded
+	}))
+	require.NoError(t, err)
+
+	_, err = c.Call(testBadMethod, "")
+	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	require.NotErrorIs(t, err, ErrUnsupportedMethod)
+	require.NotErrorIs(t, err, ErrMethodRefused)
 }
 
 func TestBadReplyDoesNotFailCallInFlight(t *testing.T) {

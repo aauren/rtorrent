@@ -3,6 +3,7 @@ package rtorrent
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,20 @@ import (
 )
 
 //go:generate go tool mockgen -source=rtorrent.go -destination=rtorrent_moq.go -package=rtorrent -typed
+
+var (
+	// ErrUnsupportedMethod means that a method we called, or a command that DownloadDetails or ViewSizes batched, isn't available
+	// over this rTorrent's XML-RPC interface. It doesn't match for commands passed to a WithDetails method.
+	ErrUnsupportedMethod = errors.New("method not supported by this rTorrent")
+	// ErrMethodRefused means that rTorrent refused to run the method, usually because the connection is an untrusted one
+	ErrMethodRefused = errors.New("method refused on this connection")
+)
+
+// The fault codes that both of rTorrent's XML-RPC backends use for these
+const (
+	faultUnsupportedMethod = -506
+	faultMethodRefused     = -507
+)
 
 type Client interface {
 	Close() error
@@ -150,7 +165,7 @@ func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
 
 	reply := xmlrpc.Response(body)
 	if err := reply.Err(); err != nil {
-		return err
+		return tagFault(err)
 	}
 	if err := reply.Unmarshal(out); err != nil {
 		return fmt.Errorf("reading body %w", err)
@@ -319,8 +334,25 @@ func multicallValue(r any) (any, error) {
 		fault := xmlrpc.FaultError{}
 		fault.Code, _ = intFromAny(v["faultCode"])
 		fault.String, _ = stringFromAny(v["faultString"])
-		return nil, fault
+		return nil, tagFault(fault)
 	default:
 		return nil, fmt.Errorf("%w: unexpected multicall result %T", ErrBadData, r)
+	}
+}
+
+// tagFault adds our sentinel to a fault that has one, so that callers can use errors.Is instead of knowing the codes
+func tagFault(err error) error {
+	var fault xmlrpc.FaultError
+	if !errors.As(err, &fault) {
+		return err
+	}
+
+	switch fault.Code {
+	case faultUnsupportedMethod:
+		return fmt.Errorf("%w: %w", ErrUnsupportedMethod, err)
+	case faultMethodRefused:
+		return fmt.Errorf("%w: %w", ErrMethodRefused, err)
+	default:
+		return err
 	}
 }
