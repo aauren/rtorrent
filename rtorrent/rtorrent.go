@@ -373,14 +373,12 @@ func multicallValue(r any) (any, error) {
 		}
 		return v[0], nil
 	case map[string]any:
-		// Only a struct carrying faultCode is a fault, anything else is a result shape we don't know how to unwrap
-		if _, ok := v["faultCode"]; !ok {
-			return nil, fmt.Errorf("%w: unexpected multicall result %T", ErrBadData, r)
+		code, err := strictIntFromAny(v["faultCode"])
+		if err != nil {
+			return nil, fmt.Errorf("invalid multicall faultCode: %w", err)
 		}
-		fault := xmlrpc.FaultError{}
-		fault.Code, _ = intFromAny(v["faultCode"])
-		fault.String, _ = stringFromAny(v["faultString"])
-		return nil, tagFault(fault)
+		message, _ := v["faultString"].(string)
+		return nil, tagFault(xmlrpc.FaultError{Code: code, String: message})
 	default:
 		return nil, fmt.Errorf("%w: unexpected multicall result %T", ErrBadData, r)
 	}
