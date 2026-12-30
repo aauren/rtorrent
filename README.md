@@ -80,6 +80,10 @@ func main() {
 `AllTrackerFields()` returns every field a tracker can be asked for, and the full API is documented
 on [pkg.go.dev](https://pkg.go.dev/github.com/aauren/rtorrent/rtorrent).
 
+`rtorrent.New()` gives each call a minute, including time spent waiting behind other calls and
+reading the HTTP reply. If you need longer, use `rtorrent.NewWithTimeout(addr, transport, timeout)`.
+Pass `0` to disable the timeout. `Close()` cancels pending requests and wakes queued callers.
+
 `DownloadService.DownloadDetails()` fetches any set of `d.*` commands for one info-hash in a single
 `system.multicall`, which is a lot cheaper than one call per field once you're polling.
 
