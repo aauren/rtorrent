@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -84,6 +85,7 @@ func TestDownloadServiceViewSizeReplyTypes(t *testing.T) {
 		wantErr error
 	}{
 		{name: "empty view", value: "<i8>0</i8>", want: 0},
+		{name: "negative", value: "<i8>-1</i8>", wantErr: ErrBadData},
 		{name: "i4", value: "<i4>22</i4>", want: 22},
 		{name: "string of digits", value: "<string>22</string>", wantErr: ErrBadData},
 		{name: "double", value: "<double>22.0</double>", wantErr: ErrBadData},
@@ -104,6 +106,19 @@ func TestDownloadServiceViewSizeReplyTypes(t *testing.T) {
 			assert.Equal(t, tt.want, got)
 		})
 	}
+}
+
+func TestViewCountIntRange(t *testing.T) {
+	t.Parallel()
+
+	const large int64 = 1 << 32
+	got, err := viewCount(large)
+	if strconv.IntSize == 32 {
+		require.ErrorIs(t, err, ErrBadData)
+		return
+	}
+	require.NoError(t, err)
+	assert.Equal(t, large, int64(got))
 }
 
 func TestDownloadServiceViewSizePassesOnFaults(t *testing.T) {
@@ -210,6 +225,10 @@ func TestDownloadServiceViewSizesFailures(t *testing.T) {
 			wantErr: ErrBadData, wantText: badView,
 		},
 		{name: "size isn't an integer", reply: fmt.Sprintf(multicallReply, size+stringSize), wantErr: ErrBadData, wantText: badView},
+		{
+			name: "negative size", reply: fmt.Sprintf(multicallReply, size+strings.Replace(size, "22", "-1", 1)),
+			wantErr: ErrBadData, wantText: badView,
+		},
 		{
 			name: "bad size before a fault", reply: fmt.Sprintf(multicallReply, stringSize+fmt.Sprintf(faultValue, -506)),
 			wantErr: ErrBadData, wantText: `view "default"`,
