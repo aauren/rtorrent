@@ -277,10 +277,10 @@ func TestInvalidMulticallFaultCode(t *testing.T) {
 
 			_, err := multicallValue(map[string]any{"faultCode": tt.code, "faultString": "bad reply"})
 			require.ErrorIs(t, err, ErrBadData)
-			assert.NotErrorIs(t, err, ErrUnsupportedMethod)
-			assert.NotErrorIs(t, err, ErrMethodRefused)
+			require.NotErrorIs(t, err, ErrUnsupportedMethod)
+			require.NotErrorIs(t, err, ErrMethodRefused)
 			var fault xmlrpc.FaultError
-			assert.False(t, errors.As(err, &fault))
+			require.NotErrorAs(t, err, &fault)
 		})
 	}
 }
