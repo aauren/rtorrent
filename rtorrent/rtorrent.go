@@ -2,6 +2,7 @@
 package rtorrent
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -11,8 +12,8 @@ import (
 	"net/rpc"
 	"net/url"
 	"strings"
-	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/kolo/xmlrpc"
 )
@@ -56,15 +57,25 @@ type XMLRPCClient struct {
 	httpClient *http.Client
 	cookies    http.CookieJar
 
-	// sendMu covers a request until it's that reply's turn to be read, and readMu covers reading and decoding it, so
-	// that however many calls are queued, we only ever buffer one reply with at most one more request behind it
-	sendMu sync.Mutex
-	readMu sync.Mutex
-	closed atomic.Bool
+	// We allow one reply to be read and one request behind it. Channels let queued calls time out or exit on Close.
+	sending chan struct{}
+	reading chan struct{}
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	timeout time.Duration
+	closed  atomic.Bool
 }
 
-// New creates a new Client using the input XML-RPC address and an optional transport.  If transport is nil, a default one will be used.
+// New uses a one-minute timeout per call and http.DefaultTransport if transport is nil.
 func New(addr string, transport http.RoundTripper) (Client, error) {
+	return NewWithTimeout(addr, transport, time.Minute)
+}
+
+// NewWithTimeout limits the time spent in the queue and on HTTP, including reading the reply. Zero disables the deadline.
+func NewWithTimeout(addr string, transport http.RoundTripper, timeout time.Duration) (Client, error) {
+	if timeout < 0 {
+		return nil, fmt.Errorf("negative xml-rpc timeout: %v", timeout)
+	}
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
@@ -79,7 +90,13 @@ func New(addr string, transport http.RoundTripper) (Client, error) {
 		return nil, fmt.Errorf("creating xml-rpc client for %q: %w", addr, err)
 	}
 
+	ctx, cancel := context.WithCancelCause(context.Background())
 	c := &XMLRPCClient{
+		ctx:        ctx,
+		cancel:     cancel,
+		timeout:    timeout,
+		sending:    make(chan struct{}, 1),
+		reading:    make(chan struct{}, 1),
 		addr:       u,
 		httpClient: &http.Client{Transport: transport},
 		cookies:    jar,
@@ -88,14 +105,13 @@ func New(addr string, transport http.RoundTripper) (Client, error) {
 	return c, nil
 }
 
-// Close frees a Client's resources. Calls made after it, including another Close, fail with rpc.ErrShutdown.
+// Close cancels pending HTTP requests. Queued and future calls, including another Close, fail with rpc.ErrShutdown.
 func (c *XMLRPCClient) Close() error {
 	if c.closed.Swap(true) {
 		return rpc.ErrShutdown
 	}
-	if t, ok := c.httpClient.Transport.(*http.Transport); ok {
-		t.CloseIdleConnections()
-	}
+	c.cancel(rpc.ErrShutdown)
+	c.httpClient.CloseIdleConnections()
 	return nil
 }
 
@@ -147,11 +163,20 @@ func (c *XMLRPCClient) call(method string, send any, out any) error {
 // roundTrip makes the HTTP request ourselves rather than through xmlrpc.Client, because that sits on net/rpc, which
 // shuts the whole client down when a single reply fails to decode
 func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
-	resp, err := c.send(method, send)
+	ctx := c.ctx
+	if c.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, c.timeout)
+		defer cancel()
+	}
+	resp, err := c.send(ctx, method, send)
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return cause
+		}
 		return err
 	}
-	defer c.readMu.Unlock()
+	defer func() { <-c.reading }()
 	defer resp.Body.Close()
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
@@ -159,6 +184,9 @@ func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
 	}
 
 	body, err := io.ReadAll(resp.Body)
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
 	if err != nil {
 		return err
 	}
@@ -173,15 +201,16 @@ func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
 	return nil
 }
 
-// send returns once the reply's headers are in and it's our turn to read the body. Unless it fails, it returns with
-// readMu held, and the caller has to close the body and then unlock it.
-func (c *XMLRPCClient) send(method string, args any) (*http.Response, error) {
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
-
-	// We check this under the lock so that calls still queued when the client is closed fail too
-	if c.closed.Load() {
-		return nil, rpc.ErrShutdown
+// On success the caller owns the read slot until it closes the body.
+func (c *XMLRPCClient) send(ctx context.Context, method string, args any) (*http.Response, error) {
+	select {
+	case c.sending <- struct{}{}:
+		defer func() { <-c.sending }()
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+	if err := context.Cause(ctx); err != nil {
+		return nil, err
 	}
 
 	req, err := xmlrpc.NewRequest(c.addr.String(), method, args)
@@ -192,15 +221,19 @@ func (c *XMLRPCClient) send(method string, args any) (*http.Response, error) {
 		req.AddCookie(cookie)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.httpClient.Do(req.WithContext(ctx))
 	if err != nil {
 		return nil, err
 	}
 	c.cookies.SetCookies(c.addr, resp.Cookies())
 
-	// We take this before letting go of sendMu, otherwise every queued call could have a reply open at once
-	c.readMu.Lock()
-	return resp, nil
+	select {
+	case c.reading <- struct{}{}:
+		return resp, nil
+	case <-ctx.Done():
+		_ = resp.Body.Close()
+		return nil, context.Cause(ctx)
+	}
 }
 
 // argsToAny widens the string args into the []any the XML-RPC codec expects, prefixed by the lead arguments

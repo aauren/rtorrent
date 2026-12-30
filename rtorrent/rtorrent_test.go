@@ -1,6 +1,7 @@
 package rtorrent
 
 import (
+	"context"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -406,6 +407,71 @@ func TestCookiesAreKeptBetweenCalls(t *testing.T) {
 		require.NoError(t, err)
 	}
 	assert.Equal(t, []string{"", "session=abc"}, got)
+}
+
+func TestCloseCancelsPendingCalls(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{}, 2)
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.(http.Flusher).Flush()
+		started <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-t.Context().Done():
+		}
+	}))
+	t.Cleanup(s.Close)
+	c, err := NewWithTimeout(s.URL, nil, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	results := make(chan error, 3)
+	for range cap(results) {
+		go func() {
+			_, err := c.Call(testGoodMethod)
+			results <- err
+		}()
+	}
+	for range cap(started) {
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("waiting for requests to reach the server")
+		}
+	}
+	require.NoError(t, c.Close())
+	for range cap(results) {
+		select {
+		case err := <-results:
+			require.ErrorIs(t, err, rpc.ErrShutdown)
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close left a call blocked")
+		}
+	}
+}
+
+func TestCallTimeout(t *testing.T) {
+	t.Parallel()
+
+	_, err := NewWithTimeout("http://rtorrent.test", nil, -time.Second)
+	require.Error(t, err)
+	c, err := NewWithTimeout("http://rtorrent.test", roundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}), 50*time.Millisecond)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	_, err = getIntOrTimeout(c, testGoodMethod)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+
+	client := c.(*XMLRPCClient)
+	client.sending <- struct{}{}
+	_, err = getIntOrTimeout(c, testGoodMethod)
+	<-client.sending
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
 
 func TestClosedClientReturnsErrShutdown(t *testing.T) {
