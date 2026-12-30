@@ -84,9 +84,20 @@ func (s *DownloadService) ViewSize(view string) (int, error) {
 		return 0, fmt.Errorf("%s of view %q: %w", viewSize, view, err)
 	}
 
-	size, err := strictIntFromAny(v)
+	size, err := viewCount(v)
 	if err != nil {
 		return 0, fmt.Errorf("%s of view %q: %w", viewSize, view, err)
+	}
+	return size, nil
+}
+
+func viewCount(v any) (int, error) {
+	size, err := strictIntFromAny(v)
+	if err != nil {
+		return 0, err
+	}
+	if size < 0 {
+		return 0, fmt.Errorf("%w: negative view size %d", ErrBadData, size)
 	}
 	return size, nil
 }
@@ -117,7 +128,7 @@ func (s *DownloadService) ViewSizes(views ...string) ([]int, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s of view %q: %w", viewSize, views[i], err)
 		}
-		size, err := strictIntFromAny(v)
+		size, err := viewCount(v)
 		if err != nil {
 			return nil, fmt.Errorf("%s of view %q: %w", viewSize, views[i], err)
 		}

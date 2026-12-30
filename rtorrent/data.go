@@ -54,6 +54,9 @@ func strictIntFromAny(data any) (int, error) {
 	case int:
 		return v, nil
 	case int64:
+		if int64(int(v)) != v {
+			return 0, fmt.Errorf("%w: %d overflows int", ErrBadData, v)
+		}
 		return int(v), nil
 	default:
 		return 0, fmt.Errorf("%w: expected an integer, got %T", ErrBadData, data)
