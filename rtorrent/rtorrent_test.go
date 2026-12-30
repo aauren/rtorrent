@@ -260,6 +260,31 @@ func TestBadReplyOnlyFailsItsOwnCall(t *testing.T) {
 	}
 }
 
+func TestInvalidMulticallFaultCode(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name string
+		code any
+	}{
+		{"fractional", -506.5},
+		{"numeric string", "-507"},
+		{"invalid string", "unknown"},
+		{"empty", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := multicallValue(map[string]any{"faultCode": tt.code, "faultString": "bad reply"})
+			require.ErrorIs(t, err, ErrBadData)
+			assert.NotErrorIs(t, err, ErrUnsupportedMethod)
+			assert.NotErrorIs(t, err, ErrMethodRefused)
+			var fault xmlrpc.FaultError
+			assert.False(t, errors.As(err, &fault))
+		})
+	}
+}
+
 func TestMethodFaultsMatchSentinels(t *testing.T) {
 	t.Parallel()
 
