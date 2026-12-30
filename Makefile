@@ -6,9 +6,9 @@ DOCKER=$(if $(or $(IN_DOCKER_GROUP),$(IS_ROOT),$(OSX)),docker,sudo docker)
 GO_MOD_CACHE?=$(shell go env GOMODCACHE)
 GO_CACHE?=$(shell go env GOCACHE)
 DOCKER_LINT_IMAGE?=golangci/golangci-lint:v2.13.2
-DOCKER_BUILD_IMAGE?=golang:1.27.1-alpine
+DOCKER_BUILD_IMAGE?=golang:1.27.5-alpine
 # The race detector needs cgo, which the alpine image has no toolchain for, so tests run on the Debian-based image
-DOCKER_TEST_IMAGE?=golang:1.27.1
+DOCKER_TEST_IMAGE?=golang:1.27.5
 
 .PHONY: all test lint genmoqs instdeps updatedeps gofmt gofmt-fix build
 
