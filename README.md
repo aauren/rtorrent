@@ -11,7 +11,8 @@ Package `rtorrent` implements a client for rTorrent's XML-RPC interface. MIT Lic
 This began as a fork of [mdlayher/rtorrent](https://github.com/mdlayher/rtorrent), which covers the
 global transfer counters and the download list. Since then I've added per-download detail lookups,
 the basic download commands (start, stop, close, erase, hash check, and moving the directory),
-and file, peer, and tracker services.
+file, peer, and tracker services, and an SCGI transport so you can talk to rTorrent's socket
+directly without putting a web server in front of it.
 
 It's still pretty limited next to rTorrent's full command reference, and I tend to add commands as
 I need them rather than aiming for coverage. The API isn't settled either, so you'll want to pin a
@@ -92,6 +93,21 @@ Every call that talks to rTorrent also takes a `context.Context`, so you can can
 shorter deadline, and whichever of that and the client's timeout ends first wins. Keep in mind that
 cancelling only stops us from waiting. If the request already made it to rTorrent, it may still run
 it, so don't assume that a canceled `Erase()` or `Start()` didn't happen.
+
+If rTorrent only has `network.scgi.open_port` or `network.scgi.open_local` set, you'll want to pass
+an `SCGITransport` instead. The URL still has to parse, but only its path is sent along, as the
+SCGI `REQUEST_URI`:
+
+```go
+// TCP, as set by network.scgi.open_port
+c, err := rtorrent.New("http://scgi/RPC2", rtorrent.NewSCGITransport("tcp", "127.0.0.1:5000"))
+
+// Or a unix socket, as set by network.scgi.open_local
+c, err := rtorrent.New("http://scgi/RPC2", rtorrent.NewSCGITransport("unix", "/run/rtorrent/rpc.sock"))
+```
+
+SCGI has no authentication, and anyone who can reach it can run commands through rTorrent, so you'll
+want to use a unix socket with tight permissions, or at the very least only listen on `127.0.0.1`.
 
 `DownloadService.DownloadDetails()` fetches any set of `d.*` commands for one info-hash in a single
 `system.multicall`, which is a lot cheaper than one call per field once you're polling.

@@ -186,7 +186,7 @@ func (c *XMLRPCClient) roundTrip(ctx context.Context, method string, send any, o
 		return fmt.Errorf("request error: bad status code - %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readResponseBody(resp.Body)
 	if cause := c.cause(ctx); cause != nil {
 		return cause
 	}
@@ -202,6 +202,13 @@ func (c *XMLRPCClient) roundTrip(ctx context.Context, method string, send any, o
 		return fmt.Errorf("reading body %w", err)
 	}
 	return nil
+}
+
+func readResponseBody(body io.ReadCloser) ([]byte, error) {
+	if buf, ok := body.(*bufferedBody); ok {
+		return buf.Next(buf.Len()), nil
+	}
+	return io.ReadAll(body)
 }
 
 // cause explains why a call should stop. We check for Close directly because AfterFunc cancels asynchronously.
