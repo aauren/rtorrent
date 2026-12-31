@@ -1,6 +1,7 @@
 package rtorrent
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,7 +15,7 @@ func TestSystemServiceStrings(t *testing.T) {
 	tests := []struct {
 		name   string
 		method string
-		call   func(*SystemService) (string, error)
+		call   func(*SystemService, context.Context) (string, error)
 	}{
 		{"client version", "system.client_version", (*SystemService).ClientVersion},
 		{"library version", "system.library_version", (*SystemService).LibraryVersion},
@@ -27,7 +28,7 @@ func TestSystemServiceStrings(t *testing.T) {
 
 			ss := &SystemService{C: testClient(t, tt.method, nil, testName)}
 
-			got, err := tt.call(ss)
+			got, err := tt.call(ss, t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, testName, got)
 		})
@@ -40,7 +41,7 @@ func TestSystemServiceLimits(t *testing.T) {
 	tests := []struct {
 		name   string
 		method string
-		call   func(*SystemService) (int, error)
+		call   func(*SystemService, context.Context) (int, error)
 	}{
 		{"download limit", "throttle.global_down.max_rate", (*SystemService).GlobalDownloadLimit},
 		{"upload limit", "throttle.global_up.max_rate", (*SystemService).GlobalUploadLimit},
@@ -52,7 +53,7 @@ func TestSystemServiceLimits(t *testing.T) {
 
 			ss := &SystemService{C: testClient(t, tt.method, nil, testBytes)}
 
-			got, err := tt.call(ss)
+			got, err := tt.call(ss, t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, testBytes, got)
 		})
@@ -65,7 +66,7 @@ func TestSystemServiceSetLimits(t *testing.T) {
 	tests := []struct {
 		name   string
 		method string
-		call   func(*SystemService, int) error
+		call   func(*SystemService, context.Context, int) error
 	}{
 		{"download limit", "throttle.global_down.max_rate.set", (*SystemService).SetGlobalDownloadLimit},
 		{"upload limit", "throttle.global_up.max_rate.set", (*SystemService).SetGlobalUploadLimit},
@@ -96,10 +97,10 @@ func TestSystemServiceSetLimits(t *testing.T) {
 
 					mockClient := NewMockClient(gomock.NewController(t))
 					if !limit.wantErr {
-						mockClient.EXPECT().Call(tt.method, "", limit.bytesPerSec).Return(int64(0), nil)
+						mockClient.EXPECT().Call(gomock.Any(), tt.method, "", limit.bytesPerSec).Return(int64(0), nil)
 					}
 
-					err := tt.call(&SystemService{C: mockClient}, limit.bytesPerSec)
+					err := tt.call(&SystemService{C: mockClient}, t.Context(), limit.bytesPerSec)
 					if limit.wantErr {
 						require.ErrorIs(t, err, ErrBadData)
 						return

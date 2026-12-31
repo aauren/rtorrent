@@ -36,19 +36,19 @@ const (
 
 type Client interface {
 	Close() error
-	DownloadTotal() (int, error)
-	UploadTotal() (int, error)
-	DownloadRate() (int, error)
-	UploadRate() (int, error)
-	Call(method string, args ...any) (any, error)
+	DownloadTotal(ctx context.Context) (int, error)
+	UploadTotal(ctx context.Context) (int, error)
+	DownloadRate(ctx context.Context) (int, error)
+	UploadRate(ctx context.Context) (int, error)
+	Call(ctx context.Context, method string, args ...any) (any, error)
 
-	getSliceSlice(method string, args ...string) ([][]any, error)
-	getSliceSliceByHash(method string, args ...string) ([][]any, error)
-	getStringSlice(method string, args ...string) ([]string, error)
-	getInt(method string, arg string) (int, error)
-	getString(method string, arg string) (string, error)
-	commandByHash(method string, args ...string) error
-	multicallByHash(infoHash string, methods ...string) ([]any, error)
+	getSliceSlice(ctx context.Context, method string, args ...string) ([][]any, error)
+	getSliceSliceByHash(ctx context.Context, method string, args ...string) ([][]any, error)
+	getStringSlice(ctx context.Context, method string, args ...string) ([]string, error)
+	getInt(ctx context.Context, method string, arg string) (int, error)
+	getString(ctx context.Context, method string, arg string) (string, error)
+	commandByHash(ctx context.Context, method string, args ...string) error
+	multicallByHash(ctx context.Context, infoHash string, methods ...string) ([]any, error)
 }
 
 // A XMLRPCClient is an rTorrent client.  It can be used to retrieve a variety of statistics from rTorrent.
@@ -61,7 +61,7 @@ type XMLRPCClient struct {
 	sending chan struct{}
 	reading chan struct{}
 	ctx     context.Context
-	cancel  context.CancelCauseFunc
+	cancel  context.CancelFunc
 	timeout time.Duration
 	closed  atomic.Bool
 }
@@ -72,6 +72,7 @@ func New(addr string, transport http.RoundTripper) (Client, error) {
 }
 
 // NewWithTimeout limits the time spent in the queue and on HTTP, including reading the reply. Zero disables the deadline.
+// The context given to each call still applies, so whichever ends first wins.
 func NewWithTimeout(addr string, transport http.RoundTripper, timeout time.Duration) (Client, error) {
 	if timeout < 0 {
 		return nil, fmt.Errorf("negative xml-rpc timeout: %v", timeout)
@@ -90,7 +91,7 @@ func NewWithTimeout(addr string, transport http.RoundTripper, timeout time.Durat
 		return nil, fmt.Errorf("creating xml-rpc client for %q: %w", addr, err)
 	}
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancel(context.Background())
 	c := &XMLRPCClient{
 		ctx:        ctx,
 		cancel:     cancel,
@@ -110,35 +111,35 @@ func (c *XMLRPCClient) Close() error {
 	if c.closed.Swap(true) {
 		return rpc.ErrShutdown
 	}
-	c.cancel(rpc.ErrShutdown)
+	c.cancel()
 	c.httpClient.CloseIdleConnections()
 	return nil
 }
 
 // DownloadTotal retrieves the total number of downloaded bytes since rTorrent startup.
-func (c *XMLRPCClient) DownloadTotal() (int, error) {
-	return c.getInt("throttle.global_down.total", "")
+func (c *XMLRPCClient) DownloadTotal(ctx context.Context) (int, error) {
+	return c.getInt(ctx, "throttle.global_down.total", "")
 }
 
 // UploadTotal retrieves the total number of uploaded bytes since rTorrent startup.
-func (c *XMLRPCClient) UploadTotal() (int, error) {
-	return c.getInt("throttle.global_up.total", "")
+func (c *XMLRPCClient) UploadTotal(ctx context.Context) (int, error) {
+	return c.getInt(ctx, "throttle.global_up.total", "")
 }
 
 // DownloadRate retrieves the current download rate in bytes from rTorrent.
-func (c *XMLRPCClient) DownloadRate() (int, error) {
-	return c.getInt("throttle.global_down.rate", "")
+func (c *XMLRPCClient) DownloadRate(ctx context.Context) (int, error) {
+	return c.getInt(ctx, "throttle.global_down.rate", "")
 }
 
 // UploadRate retrieves the current upload rate in bytes from rTorrent.
-func (c *XMLRPCClient) UploadRate() (int, error) {
-	return c.getInt("throttle.global_up.rate", "")
+func (c *XMLRPCClient) UploadRate(ctx context.Context) (int, error) {
+	return c.getInt(ctx, "throttle.global_up.rate", "")
 }
 
 // Call runs any rTorrent command the services don't wrap and returns whatever it replies with. Arguments are sent
-// as given, so a global command still needs its "" target first, like Call("throttle.global_down.max_rate.set", "",
+// as given, so a global command still needs its "" target first, like Call(ctx, "throttle.global_down.max_rate.set", "",
 // 1024), and a []byte is sent as base64.
-func (c *XMLRPCClient) Call(method string, args ...any) (any, error) {
+func (c *XMLRPCClient) Call(ctx context.Context, method string, args ...any) (any, error) {
 	send := make([]any, 0, len(args))
 	for _, a := range args {
 		if b, ok := a.([]byte); ok {
@@ -148,13 +149,13 @@ func (c *XMLRPCClient) Call(method string, args ...any) (any, error) {
 	}
 
 	var v any
-	return v, c.call(method, send, &v)
+	return v, c.call(ctx, method, send, &v)
 }
 
 // call runs the XML-RPC method and decodes into out, tagging failures with the method name because transport errors
 // on their own give no clue as to which call went wrong
-func (c *XMLRPCClient) call(method string, send any, out any) error {
-	if err := c.roundTrip(method, send, out); err != nil {
+func (c *XMLRPCClient) call(ctx context.Context, method string, send any, out any) error {
+	if err := c.roundTrip(ctx, method, send, out); err != nil {
 		return fmt.Errorf("xml-rpc call %q: %w", method, err)
 	}
 	return nil
@@ -162,16 +163,18 @@ func (c *XMLRPCClient) call(method string, send any, out any) error {
 
 // roundTrip makes the HTTP request ourselves rather than through xmlrpc.Client, because that sits on net/rpc, which
 // shuts the whole client down when a single reply fails to decode
-func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
-	ctx := c.ctx
+func (c *XMLRPCClient) roundTrip(ctx context.Context, method string, send any, out any) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(c.ctx, cancel)()
 	if c.timeout > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, c.timeout)
-		defer cancel()
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, c.timeout)
+		defer stop()
 	}
 	resp, err := c.send(ctx, method, send)
 	if err != nil {
-		if cause := context.Cause(ctx); cause != nil {
+		if cause := c.cause(ctx); cause != nil {
 			return cause
 		}
 		return err
@@ -184,7 +187,7 @@ func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
 	}
 
 	body, err := io.ReadAll(resp.Body)
-	if cause := context.Cause(ctx); cause != nil {
+	if cause := c.cause(ctx); cause != nil {
 		return cause
 	}
 	if err != nil {
@@ -201,15 +204,24 @@ func (c *XMLRPCClient) roundTrip(method string, send any, out any) error {
 	return nil
 }
 
+// cause explains why a call should stop. We check for Close directly because AfterFunc cancels asynchronously.
+func (c *XMLRPCClient) cause(ctx context.Context) error {
+	if c.closed.Load() {
+		return rpc.ErrShutdown
+	}
+	return context.Cause(ctx)
+}
+
 // On success the caller owns the read slot until it closes the body.
 func (c *XMLRPCClient) send(ctx context.Context, method string, args any) (*http.Response, error) {
 	select {
 	case c.sending <- struct{}{}:
 		defer func() { <-c.sending }()
 	case <-ctx.Done():
-		return nil, context.Cause(ctx)
+		return nil, c.cause(ctx)
 	}
-	if err := context.Cause(ctx); err != nil {
+	// The slot may have been free even though we're already done, so we check again before sending anything
+	if err := c.cause(ctx); err != nil {
 		return nil, err
 	}
 
@@ -232,7 +244,7 @@ func (c *XMLRPCClient) send(ctx context.Context, method string, args any) (*http
 		return resp, nil
 	case <-ctx.Done():
 		_ = resp.Body.Close()
-		return nil, context.Cause(ctx)
+		return nil, c.cause(ctx)
 	}
 }
 
@@ -247,62 +259,62 @@ func argsToAny(lead []any, args []string) []any {
 }
 
 // getInt retrieves an integer value from the specified XML-RPC method.
-func (c *XMLRPCClient) getInt(method string, arg string) (int, error) {
+func (c *XMLRPCClient) getInt(ctx context.Context, method string, arg string) (int, error) {
 	var send any
 	if arg != "" {
 		send = arg
 	}
 
 	var v int
-	return v, c.call(method, send, &v)
+	return v, c.call(ctx, method, send, &v)
 }
 
 // getString retrieves a string value from the specified XML-RPC method.
-func (c *XMLRPCClient) getString(method string, arg string) (string, error) {
+func (c *XMLRPCClient) getString(ctx context.Context, method string, arg string) (string, error) {
 	var send any
 	if arg != "" {
 		send = arg
 	}
 
 	var v string
-	return v, c.call(method, send, &v)
+	return v, c.call(ctx, method, send, &v)
 }
 
 // getStringSlice retrieves a slice of string values from the specified XML-RPC method.
-func (c *XMLRPCClient) getStringSlice(method string, args ...string) ([]string, error) {
+func (c *XMLRPCClient) getStringSlice(ctx context.Context, method string, args ...string) ([]string, error) {
 	var v []string
-	return v, c.call(method, argsToAny([]any{""}, args), &v)
+	return v, c.call(ctx, method, argsToAny([]any{""}, args), &v)
 }
 
 // getSliceSlice retrieves a slice of slice values from the specified XML-RPC method.
-func (c *XMLRPCClient) getSliceSlice(method string, args ...string) ([][]any, error) {
+func (c *XMLRPCClient) getSliceSlice(ctx context.Context, method string, args ...string) ([][]any, error) {
 	var v [][]any
-	return v, c.call(method, argsToAny([]any{""}, args), &v)
+	return v, c.call(ctx, method, argsToAny([]any{""}, args), &v)
 }
 
 // getSliceSliceByHash retrieves a slice of slice values scoped to the info-hash that must be passed as the first argument.
-func (c *XMLRPCClient) getSliceSliceByHash(method string, args ...string) ([][]any, error) {
+func (c *XMLRPCClient) getSliceSliceByHash(ctx context.Context, method string, args ...string) ([][]any, error) {
 	if len(args) == 0 {
 		return nil, fmt.Errorf("%w: %s requires an info-hash as its first argument", ErrBadData, method)
 	}
 
 	var v [][]any
-	return v, c.call(method, argsToAny([]any{args[0], ""}, args[1:]), &v)
+	return v, c.call(ctx, method, argsToAny([]any{args[0], ""}, args[1:]), &v)
 }
 
 // commandByHash runs a command whose target is the info-hash passed as the first argument, discarding the result
-func (c *XMLRPCClient) commandByHash(method string, args ...string) error {
+func (c *XMLRPCClient) commandByHash(ctx context.Context, method string, args ...string) error {
 	if len(args) == 0 || args[0] == "" {
 		return fmt.Errorf("%w: %s requires an info-hash as its first argument", ErrBadData, method)
 	}
 
 	var v any
-	return c.call(method, argsToAny(nil, args), &v)
+	return c.call(ctx, method, argsToAny(nil, args), &v)
 }
 
 // multicallByHash runs each method against infoHash in a single system.multicall, returning one value per method.
 // A fault on any one method fails the whole call, carrying the xmlrpc.FaultError rTorrent sent for it.
-func (c *XMLRPCClient) multicallByHash(infoHash string, methods ...string) ([]any, error) {
+func (c *XMLRPCClient) multicallByHash(ctx context.Context, infoHash string, methods ...string) ([]any, error) {
 	if infoHash == "" {
 		return nil, fmt.Errorf("%w: system.multicall requires an info-hash", ErrBadData)
 	}
@@ -312,7 +324,7 @@ func (c *XMLRPCClient) multicallByHash(infoHash string, methods ...string) ([]an
 		calls = append(calls, multicallEntryFor(infoHash, m))
 	}
 
-	raw, err := multicall(c, calls)
+	raw, err := multicall(ctx, c, calls)
 	if err != nil {
 		return nil, err
 	}
@@ -336,8 +348,8 @@ type multicallEntry struct {
 }
 
 // multicall sends the calls in one request and returns one raw result per call, for the caller to pass to multicallValue
-func multicall(c Client, calls []multicallEntry) ([]any, error) {
-	reply, err := c.Call("system.multicall", calls)
+func multicall(ctx context.Context, c Client, calls []multicallEntry) ([]any, error) {
+	reply, err := c.Call(ctx, "system.multicall", calls)
 	if err != nil {
 		return nil, err
 	}
