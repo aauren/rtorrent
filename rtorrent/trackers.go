@@ -418,7 +418,7 @@ func (ts *TrackerService) TrackerWithDetails(ctx context.Context, ti *TrackerInd
 		}
 		newCmds = append(newCmds, field.AsXMLRPCArgument())
 	}
-	sliceOfSlices, err := ts.contextWrapGetSliceSliceByHash(ctx, trackerListMultiCall, newCmds...)
+	sliceOfSlices, err := ts.C.getSliceSliceByHash(ctx, trackerListMultiCall, newCmds...)
 	if err != nil {
 		return tSlice, err
 	}
@@ -440,28 +440,6 @@ func (ts *TrackerService) TrackerWithDetails(ctx context.Context, ti *TrackerInd
 	}
 
 	return tSlice, nil
-}
-
-func (ts *TrackerService) contextWrapGetSliceSliceByHash(ctx context.Context, method string, args ...string) ([][]any, error) {
-	type result struct {
-		sliceOfSlices [][]any
-		err           error
-	}
-
-	// Buffered so the goroutine can always hand off its result and exit, even once we've bailed out on ctx.Done()
-	resultChan := make(chan result, 1)
-
-	go func() {
-		sliceOfSlices, err := ts.C.getSliceSliceByHash(method, args...)
-		resultChan <- result{sliceOfSlices, err}
-	}()
-
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case r := <-resultChan:
-		return r.sliceOfSlices, r.err
-	}
 }
 
 // TrackerDataFromSlice builds a tracker's data map by pairing the requested fields with the values rTorrent returned

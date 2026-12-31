@@ -34,6 +34,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/aauren/rtorrent/rtorrent"
 )
@@ -45,26 +46,29 @@ func main() {
 	}
 	defer c.Close()
 
-	rate, err := c.DownloadRate()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	rate, err := c.DownloadRate(ctx)
 	if err != nil {
 		log.Fatalf("fetching download rate: %v", err)
 	}
 	fmt.Printf("downloading at %d B/s\n", rate)
 
 	ds := &rtorrent.DownloadService{C: c}
-	hashes, err := ds.Active()
+	hashes, err := ds.Active(ctx)
 	if err != nil {
 		log.Fatalf("listing active downloads: %v", err)
 	}
 
 	ts := &rtorrent.TrackerService{C: c}
 	for _, hash := range hashes {
-		name, err := ds.BaseFilename(hash)
+		name, err := ds.BaseFilename(ctx, hash)
 		if err != nil {
 			log.Fatalf("fetching name for %s: %v", hash, err)
 		}
 
-		trackers, err := ts.TrackerWithDetails(context.Background(), rtorrent.NewTrackerNoIndex(hash),
+		trackers, err := ts.TrackerWithDetails(ctx, rtorrent.NewTrackerNoIndex(hash),
 			[]rtorrent.TrackerField{rtorrent.FieldURL, rtorrent.FieldSuccessCounter})
 		if err != nil {
 			log.Fatalf("fetching trackers for %s: %v", name, err)
@@ -83,6 +87,11 @@ on [pkg.go.dev](https://pkg.go.dev/github.com/aauren/rtorrent/rtorrent).
 `rtorrent.New()` gives each call a minute, including time spent waiting behind other calls and
 reading the HTTP reply. If you need longer, use `rtorrent.NewWithTimeout(addr, transport, timeout)`.
 Pass `0` to disable the timeout. `Close()` cancels pending requests and wakes queued callers.
+
+Every call that talks to rTorrent also takes a `context.Context`, so you can cancel it or give it a
+shorter deadline, and whichever of that and the client's timeout ends first wins. Keep in mind that
+cancelling only stops us from waiting. If the request already made it to rTorrent, it may still run
+it, so don't assume that a canceled `Erase()` or `Start()` didn't happen.
 
 `DownloadService.DownloadDetails()` fetches any set of `d.*` commands for one info-hash in a single
 `system.multicall`, which is a lot cheaper than one call per field once you're polling.
@@ -112,7 +121,7 @@ following:
 
 ```go
 // Global commands still take an empty target as their first argument
-if _, err := c.Call("throttle.max_uploads.global.set", "", 50); err != nil {
+if _, err := c.Call(ctx, "throttle.max_uploads.global.set", "", 50); err != nil {
 	log.Fatalf("setting the upload slots: %v", err)
 }
 ```

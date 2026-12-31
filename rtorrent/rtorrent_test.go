@@ -36,7 +36,7 @@ func TestClientTotalsAndRates(t *testing.T) {
 	tests := []struct {
 		name   string
 		method string
-		call   func(Client) (int, error)
+		call   func(Client, context.Context) (int, error)
 	}{
 		{"download total", "throttle.global_down.total", Client.DownloadTotal},
 		{"upload total", "throttle.global_up.total", Client.UploadTotal},
@@ -50,7 +50,7 @@ func TestClientTotalsAndRates(t *testing.T) {
 
 			c := testClient(t, tt.method, nil, testBytes)
 
-			got, err := tt.call(c)
+			got, err := tt.call(c, t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, testBytes, got)
 		})
@@ -61,7 +61,7 @@ func TestGetSliceSliceByHashRequiresInfoHash(t *testing.T) {
 	t.Parallel()
 
 	c := &XMLRPCClient{}
-	_, err := c.getSliceSliceByHash(trackerListMultiCall)
+	_, err := c.getSliceSliceByHash(t.Context(), trackerListMultiCall)
 	require.ErrorIs(t, err, ErrBadData)
 }
 
@@ -131,7 +131,7 @@ func TestMulticallByHash(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = c.Close() })
 
-			got, err := c.multicallByHash(testInfoHash, testMethod, "d.complete=")
+			got, err := c.multicallByHash(t.Context(), testInfoHash, testMethod, "d.complete=")
 			switch {
 			case tt.wantFault != "":
 				var fault xmlrpc.FaultError
@@ -193,14 +193,14 @@ func TestMulticallByHashKeepsMethodNameFirst(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
-	_, err = c.multicallByHash(testInfoHash, methods...)
+	_, err = c.multicallByHash(t.Context(), testInfoHash, methods...)
 	require.Error(t, err)
 }
 
 func TestMulticallByHashRequiresInfoHash(t *testing.T) {
 	t.Parallel()
 
-	_, err := (&XMLRPCClient{}).multicallByHash("", testMethod)
+	_, err := (&XMLRPCClient{}).multicallByHash(t.Context(), "", testMethod)
 	require.ErrorIs(t, err, ErrBadData)
 }
 
@@ -247,13 +247,13 @@ func TestBadReplyOnlyFailsItsOwnCall(t *testing.T) {
 				assert.NoError(t, writeXMLRPC(w, testBytes))
 			})
 
-			_, err := getIntOrTimeout(c, testBadMethod)
+			_, err := getIntOrTimeout(t, c, testBadMethod)
 			require.ErrorContains(t, err, testBadMethod)
 			require.ErrorContains(t, err, tt.wantText)
 			require.NotErrorIs(t, err, ErrUnsupportedMethod)
 			require.NotErrorIs(t, err, ErrMethodRefused)
 
-			got, err := getIntOrTimeout(c, testGoodMethod)
+			got, err := getIntOrTimeout(t, c, testGoodMethod)
 			require.NoError(t, err, "a bad reply must not break the next call")
 			assert.Equal(t, testBytes, got)
 		})
@@ -302,11 +302,11 @@ func TestMethodFaultsMatchSentinels(t *testing.T) {
 	)
 
 	direct := func(c Client) error {
-		_, err := c.Call(testBadMethod, "")
+		_, err := c.Call(t.Context(), testBadMethod, "")
 		return err
 	}
 	multicall := func(c Client) error {
-		_, err := c.multicallByHash(testInfoHash, testGoodMethod, testBadMethod)
+		_, err := c.multicallByHash(t.Context(), testInfoHash, testGoodMethod, testBadMethod)
 		return err
 	}
 	places := []struct {
@@ -362,7 +362,7 @@ func TestTimeoutDoesNotMatchSentinels(t *testing.T) {
 	}))
 	require.NoError(t, err)
 
-	_, err = c.Call(testBadMethod, "")
+	_, err = c.Call(t.Context(), testBadMethod, "")
 	require.ErrorIs(t, err, os.ErrDeadlineExceeded)
 	require.NotErrorIs(t, err, ErrUnsupportedMethod)
 	require.NotErrorIs(t, err, ErrMethodRefused)
@@ -400,10 +400,10 @@ func TestBadReplyDoesNotFailCallInFlight(t *testing.T) {
 	go func() {
 		defer close(goodDone)
 		wait(badStarted)
-		got, goodErr = getIntOrTimeout(c, testGoodMethod)
+		got, goodErr = getIntOrTimeout(t, c, testGoodMethod)
 	}()
 
-	_, err := getIntOrTimeout(c, testBadMethod)
+	_, err := getIntOrTimeout(t, c, testBadMethod)
 	close(badReturned)
 	<-goodDone
 
@@ -428,7 +428,7 @@ func TestCookiesAreKeptBetweenCalls(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 
 	for range 2 {
-		_, err = c.getInt(testGoodMethod, "")
+		_, err = c.getInt(t.Context(), testGoodMethod, "")
 		require.NoError(t, err)
 	}
 	assert.Equal(t, []string{"", "session=abc"}, got)
@@ -455,7 +455,7 @@ func TestCloseCancelsPendingCalls(t *testing.T) {
 	results := make(chan error, 3)
 	for range cap(results) {
 		go func() {
-			_, err := c.Call(testGoodMethod)
+			_, err := c.Call(t.Context(), testGoodMethod)
 			results <- err
 		}()
 	}
@@ -489,12 +489,12 @@ func TestCallTimeout(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
-	_, err = getIntOrTimeout(c, testGoodMethod)
+	_, err = getIntOrTimeout(t, c, testGoodMethod)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 
 	client := c.(*XMLRPCClient)
 	client.sending <- struct{}{}
-	_, err = getIntOrTimeout(c, testGoodMethod)
+	_, err = getIntOrTimeout(t, c, testGoodMethod)
 	<-client.sending
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 }
@@ -507,7 +507,7 @@ func TestClosedClientReturnsErrShutdown(t *testing.T) {
 	})
 	require.NoError(t, c.Close())
 
-	_, err := getIntOrTimeout(c, testGoodMethod)
+	_, err := getIntOrTimeout(t, c, testGoodMethod)
 	require.ErrorIs(t, err, rpc.ErrShutdown)
 	require.ErrorIs(t, c.Close(), rpc.ErrShutdown)
 }
@@ -533,7 +533,7 @@ func TestQueuedCallsReadOneReplyAtATime(t *testing.T) {
 	var wg sync.WaitGroup
 	for range calls {
 		wg.Go(func() {
-			_, err := getIntOrTimeout(c, testGoodMethod)
+			_, err := getIntOrTimeout(t, c, testGoodMethod)
 			assert.NoError(t, err)
 		})
 	}
@@ -618,14 +618,15 @@ func testReplyClient(t *testing.T, reply func(w http.ResponseWriter, method stri
 }
 
 // getIntOrTimeout gives up on a stuck call, because a broken client can block forever rather than return an error
-func getIntOrTimeout(c Client, method string) (int, error) {
+func getIntOrTimeout(t *testing.T, c Client, method string) (int, error) {
+	t.Helper()
 	type result struct {
 		v   int
 		err error
 	}
 	done := make(chan result, 1)
 	go func() {
-		v, err := c.getInt(method, "")
+		v, err := c.getInt(t.Context(), method, "")
 		done <- result{v, err}
 	}()
 
@@ -729,7 +730,80 @@ func TestCall(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
-	got, err := c.Call("load.raw", "", []byte("d4:infodee"), 1024)
+	got, err := c.Call(t.Context(), "load.raw", "", []byte("d4:infodee"), 1024)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), got)
+}
+
+func TestCanceledContextSendsNothing(t *testing.T) {
+	t.Parallel()
+
+	c, err := New("http://rtorrent.test", roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("a canceled call must not send a request")
+		return nil, errors.New("unexpected request")
+	}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	// The send slot is free, so select could pick it over the done context on any given try
+	for range 100 {
+		_, err = c.Call(ctx, testGoodMethod)
+		require.ErrorIs(t, err, context.Canceled)
+	}
+}
+
+func TestCancelOnlyFailsItsOwnCall(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{})
+	c := testReplyClient(t, func(w http.ResponseWriter, method string) {
+		if method == testBadMethod {
+			w.(http.Flusher).Flush()
+			close(started)
+			<-t.Context().Done()
+			return
+		}
+		assert.NoError(t, writeXMLRPC(w, testBytes))
+	})
+
+	ctx, cancel := context.WithCancel(t.Context())
+	result := make(chan error, 1)
+	go func() {
+		_, err := c.Call(ctx, testBadMethod)
+		result <- err
+	}()
+
+	<-started
+	cancel()
+	select {
+	case err := <-result:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel left a call blocked")
+	}
+
+	got, err := getIntOrTimeout(t, c, testGoodMethod)
+	require.NoError(t, err)
+	assert.Equal(t, testBytes, got)
+}
+
+func TestContextBoundsQueuedCalls(t *testing.T) {
+	t.Parallel()
+
+	c, err := New("http://rtorrent.test", roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		t.Error("a queued call must not send a request")
+		return nil, errors.New("unexpected request")
+	}))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = c.Close() })
+	c.(*XMLRPCClient).sending <- struct{}{}
+
+	// A deadline shorter than the client's one-minute timeout has to win
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err = c.Call(ctx, testGoodMethod)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 }

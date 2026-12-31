@@ -10,6 +10,7 @@
 package rtorrent
 
 import (
+	context "context"
 	reflect "reflect"
 
 	gomock "go.uber.org/mock/gomock"
@@ -40,9 +41,9 @@ func (m *MockClient) EXPECT() *MockClientMockRecorder {
 }
 
 // Call mocks base method.
-func (m *MockClient) Call(method string, args ...any) (any, error) {
+func (m *MockClient) Call(ctx context.Context, method string, args ...any) (any, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{method}
+	varargs := []any{ctx, method}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -53,9 +54,9 @@ func (m *MockClient) Call(method string, args ...any) (any, error) {
 }
 
 // Call indicates an expected call of Call.
-func (mr *MockClientMockRecorder) Call(method any, args ...any) *MockClientCallCall {
+func (mr *MockClientMockRecorder) Call(ctx, method any, args ...any) *MockClientCallCall {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{method}, args...)
+	varargs := append([]any{ctx, method}, args...)
 	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Call", reflect.TypeOf((*MockClient)(nil).Call), varargs...)
 	return &MockClientCallCall{Call: call}
 }
@@ -72,13 +73,13 @@ func (c *MockClientCallCall) Return(arg0 any, arg1 error) *MockClientCallCall {
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientCallCall) Do(f func(string, ...any) (any, error)) *MockClientCallCall {
+func (c *MockClientCallCall) Do(f func(context.Context, string, ...any) (any, error)) *MockClientCallCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientCallCall) DoAndReturn(f func(string, ...any) (any, error)) *MockClientCallCall {
+func (c *MockClientCallCall) DoAndReturn(f func(context.Context, string, ...any) (any, error)) *MockClientCallCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
@@ -122,18 +123,18 @@ func (c *MockClientCloseCall) DoAndReturn(f func() error) *MockClientCloseCall {
 }
 
 // DownloadRate mocks base method.
-func (m *MockClient) DownloadRate() (int, error) {
+func (m *MockClient) DownloadRate(ctx context.Context) (int, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DownloadRate")
+	ret := m.ctrl.Call(m, "DownloadRate", ctx)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // DownloadRate indicates an expected call of DownloadRate.
-func (mr *MockClientMockRecorder) DownloadRate() *MockClientDownloadRateCall {
+func (mr *MockClientMockRecorder) DownloadRate(ctx any) *MockClientDownloadRateCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownloadRate", reflect.TypeOf((*MockClient)(nil).DownloadRate))
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownloadRate", reflect.TypeOf((*MockClient)(nil).DownloadRate), ctx)
 	return &MockClientDownloadRateCall{Call: call}
 }
 
@@ -149,30 +150,30 @@ func (c *MockClientDownloadRateCall) Return(arg0 int, arg1 error) *MockClientDow
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientDownloadRateCall) Do(f func() (int, error)) *MockClientDownloadRateCall {
+func (c *MockClientDownloadRateCall) Do(f func(context.Context) (int, error)) *MockClientDownloadRateCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientDownloadRateCall) DoAndReturn(f func() (int, error)) *MockClientDownloadRateCall {
+func (c *MockClientDownloadRateCall) DoAndReturn(f func(context.Context) (int, error)) *MockClientDownloadRateCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // DownloadTotal mocks base method.
-func (m *MockClient) DownloadTotal() (int, error) {
+func (m *MockClient) DownloadTotal(ctx context.Context) (int, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DownloadTotal")
+	ret := m.ctrl.Call(m, "DownloadTotal", ctx)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // DownloadTotal indicates an expected call of DownloadTotal.
-func (mr *MockClientMockRecorder) DownloadTotal() *MockClientDownloadTotalCall {
+func (mr *MockClientMockRecorder) DownloadTotal(ctx any) *MockClientDownloadTotalCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownloadTotal", reflect.TypeOf((*MockClient)(nil).DownloadTotal))
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownloadTotal", reflect.TypeOf((*MockClient)(nil).DownloadTotal), ctx)
 	return &MockClientDownloadTotalCall{Call: call}
 }
 
@@ -188,30 +189,30 @@ func (c *MockClientDownloadTotalCall) Return(arg0 int, arg1 error) *MockClientDo
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientDownloadTotalCall) Do(f func() (int, error)) *MockClientDownloadTotalCall {
+func (c *MockClientDownloadTotalCall) Do(f func(context.Context) (int, error)) *MockClientDownloadTotalCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientDownloadTotalCall) DoAndReturn(f func() (int, error)) *MockClientDownloadTotalCall {
+func (c *MockClientDownloadTotalCall) DoAndReturn(f func(context.Context) (int, error)) *MockClientDownloadTotalCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // UploadRate mocks base method.
-func (m *MockClient) UploadRate() (int, error) {
+func (m *MockClient) UploadRate(ctx context.Context) (int, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UploadRate")
+	ret := m.ctrl.Call(m, "UploadRate", ctx)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // UploadRate indicates an expected call of UploadRate.
-func (mr *MockClientMockRecorder) UploadRate() *MockClientUploadRateCall {
+func (mr *MockClientMockRecorder) UploadRate(ctx any) *MockClientUploadRateCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UploadRate", reflect.TypeOf((*MockClient)(nil).UploadRate))
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UploadRate", reflect.TypeOf((*MockClient)(nil).UploadRate), ctx)
 	return &MockClientUploadRateCall{Call: call}
 }
 
@@ -227,30 +228,30 @@ func (c *MockClientUploadRateCall) Return(arg0 int, arg1 error) *MockClientUploa
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientUploadRateCall) Do(f func() (int, error)) *MockClientUploadRateCall {
+func (c *MockClientUploadRateCall) Do(f func(context.Context) (int, error)) *MockClientUploadRateCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientUploadRateCall) DoAndReturn(f func() (int, error)) *MockClientUploadRateCall {
+func (c *MockClientUploadRateCall) DoAndReturn(f func(context.Context) (int, error)) *MockClientUploadRateCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // UploadTotal mocks base method.
-func (m *MockClient) UploadTotal() (int, error) {
+func (m *MockClient) UploadTotal(ctx context.Context) (int, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UploadTotal")
+	ret := m.ctrl.Call(m, "UploadTotal", ctx)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // UploadTotal indicates an expected call of UploadTotal.
-func (mr *MockClientMockRecorder) UploadTotal() *MockClientUploadTotalCall {
+func (mr *MockClientMockRecorder) UploadTotal(ctx any) *MockClientUploadTotalCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UploadTotal", reflect.TypeOf((*MockClient)(nil).UploadTotal))
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UploadTotal", reflect.TypeOf((*MockClient)(nil).UploadTotal), ctx)
 	return &MockClientUploadTotalCall{Call: call}
 }
 
@@ -266,21 +267,21 @@ func (c *MockClientUploadTotalCall) Return(arg0 int, arg1 error) *MockClientUplo
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientUploadTotalCall) Do(f func() (int, error)) *MockClientUploadTotalCall {
+func (c *MockClientUploadTotalCall) Do(f func(context.Context) (int, error)) *MockClientUploadTotalCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientUploadTotalCall) DoAndReturn(f func() (int, error)) *MockClientUploadTotalCall {
+func (c *MockClientUploadTotalCall) DoAndReturn(f func(context.Context) (int, error)) *MockClientUploadTotalCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // commandByHash mocks base method.
-func (m *MockClient) commandByHash(method string, args ...string) error {
+func (m *MockClient) commandByHash(ctx context.Context, method string, args ...string) error {
 	m.ctrl.T.Helper()
-	varargs := []any{method}
+	varargs := []any{ctx, method}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -290,9 +291,9 @@ func (m *MockClient) commandByHash(method string, args ...string) error {
 }
 
 // commandByHash indicates an expected call of commandByHash.
-func (mr *MockClientMockRecorder) commandByHash(method any, args ...any) *MockClientcommandByHashCall {
+func (mr *MockClientMockRecorder) commandByHash(ctx, method any, args ...any) *MockClientcommandByHashCall {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{method}, args...)
+	varargs := append([]any{ctx, method}, args...)
 	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "commandByHash", reflect.TypeOf((*MockClient)(nil).commandByHash), varargs...)
 	return &MockClientcommandByHashCall{Call: call}
 }
@@ -309,30 +310,30 @@ func (c *MockClientcommandByHashCall) Return(arg0 error) *MockClientcommandByHas
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientcommandByHashCall) Do(f func(string, ...string) error) *MockClientcommandByHashCall {
+func (c *MockClientcommandByHashCall) Do(f func(context.Context, string, ...string) error) *MockClientcommandByHashCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientcommandByHashCall) DoAndReturn(f func(string, ...string) error) *MockClientcommandByHashCall {
+func (c *MockClientcommandByHashCall) DoAndReturn(f func(context.Context, string, ...string) error) *MockClientcommandByHashCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // getInt mocks base method.
-func (m *MockClient) getInt(method, arg string) (int, error) {
+func (m *MockClient) getInt(ctx context.Context, method, arg string) (int, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "getInt", method, arg)
+	ret := m.ctrl.Call(m, "getInt", ctx, method, arg)
 	ret0, _ := ret[0].(int)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // getInt indicates an expected call of getInt.
-func (mr *MockClientMockRecorder) getInt(method, arg any) *MockClientgetIntCall {
+func (mr *MockClientMockRecorder) getInt(ctx, method, arg any) *MockClientgetIntCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "getInt", reflect.TypeOf((*MockClient)(nil).getInt), method, arg)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "getInt", reflect.TypeOf((*MockClient)(nil).getInt), ctx, method, arg)
 	return &MockClientgetIntCall{Call: call}
 }
 
@@ -348,21 +349,21 @@ func (c *MockClientgetIntCall) Return(arg0 int, arg1 error) *MockClientgetIntCal
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientgetIntCall) Do(f func(string, string) (int, error)) *MockClientgetIntCall {
+func (c *MockClientgetIntCall) Do(f func(context.Context, string, string) (int, error)) *MockClientgetIntCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientgetIntCall) DoAndReturn(f func(string, string) (int, error)) *MockClientgetIntCall {
+func (c *MockClientgetIntCall) DoAndReturn(f func(context.Context, string, string) (int, error)) *MockClientgetIntCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // getSliceSlice mocks base method.
-func (m *MockClient) getSliceSlice(method string, args ...string) ([][]any, error) {
+func (m *MockClient) getSliceSlice(ctx context.Context, method string, args ...string) ([][]any, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{method}
+	varargs := []any{ctx, method}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -373,9 +374,9 @@ func (m *MockClient) getSliceSlice(method string, args ...string) ([][]any, erro
 }
 
 // getSliceSlice indicates an expected call of getSliceSlice.
-func (mr *MockClientMockRecorder) getSliceSlice(method any, args ...any) *MockClientgetSliceSliceCall {
+func (mr *MockClientMockRecorder) getSliceSlice(ctx, method any, args ...any) *MockClientgetSliceSliceCall {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{method}, args...)
+	varargs := append([]any{ctx, method}, args...)
 	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "getSliceSlice", reflect.TypeOf((*MockClient)(nil).getSliceSlice), varargs...)
 	return &MockClientgetSliceSliceCall{Call: call}
 }
@@ -392,21 +393,21 @@ func (c *MockClientgetSliceSliceCall) Return(arg0 [][]any, arg1 error) *MockClie
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientgetSliceSliceCall) Do(f func(string, ...string) ([][]any, error)) *MockClientgetSliceSliceCall {
+func (c *MockClientgetSliceSliceCall) Do(f func(context.Context, string, ...string) ([][]any, error)) *MockClientgetSliceSliceCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientgetSliceSliceCall) DoAndReturn(f func(string, ...string) ([][]any, error)) *MockClientgetSliceSliceCall {
+func (c *MockClientgetSliceSliceCall) DoAndReturn(f func(context.Context, string, ...string) ([][]any, error)) *MockClientgetSliceSliceCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // getSliceSliceByHash mocks base method.
-func (m *MockClient) getSliceSliceByHash(method string, args ...string) ([][]any, error) {
+func (m *MockClient) getSliceSliceByHash(ctx context.Context, method string, args ...string) ([][]any, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{method}
+	varargs := []any{ctx, method}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -417,9 +418,9 @@ func (m *MockClient) getSliceSliceByHash(method string, args ...string) ([][]any
 }
 
 // getSliceSliceByHash indicates an expected call of getSliceSliceByHash.
-func (mr *MockClientMockRecorder) getSliceSliceByHash(method any, args ...any) *MockClientgetSliceSliceByHashCall {
+func (mr *MockClientMockRecorder) getSliceSliceByHash(ctx, method any, args ...any) *MockClientgetSliceSliceByHashCall {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{method}, args...)
+	varargs := append([]any{ctx, method}, args...)
 	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "getSliceSliceByHash", reflect.TypeOf((*MockClient)(nil).getSliceSliceByHash), varargs...)
 	return &MockClientgetSliceSliceByHashCall{Call: call}
 }
@@ -436,30 +437,30 @@ func (c *MockClientgetSliceSliceByHashCall) Return(arg0 [][]any, arg1 error) *Mo
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientgetSliceSliceByHashCall) Do(f func(string, ...string) ([][]any, error)) *MockClientgetSliceSliceByHashCall {
+func (c *MockClientgetSliceSliceByHashCall) Do(f func(context.Context, string, ...string) ([][]any, error)) *MockClientgetSliceSliceByHashCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientgetSliceSliceByHashCall) DoAndReturn(f func(string, ...string) ([][]any, error)) *MockClientgetSliceSliceByHashCall {
+func (c *MockClientgetSliceSliceByHashCall) DoAndReturn(f func(context.Context, string, ...string) ([][]any, error)) *MockClientgetSliceSliceByHashCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // getString mocks base method.
-func (m *MockClient) getString(method, arg string) (string, error) {
+func (m *MockClient) getString(ctx context.Context, method, arg string) (string, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "getString", method, arg)
+	ret := m.ctrl.Call(m, "getString", ctx, method, arg)
 	ret0, _ := ret[0].(string)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // getString indicates an expected call of getString.
-func (mr *MockClientMockRecorder) getString(method, arg any) *MockClientgetStringCall {
+func (mr *MockClientMockRecorder) getString(ctx, method, arg any) *MockClientgetStringCall {
 	mr.mock.ctrl.T.Helper()
-	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "getString", reflect.TypeOf((*MockClient)(nil).getString), method, arg)
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "getString", reflect.TypeOf((*MockClient)(nil).getString), ctx, method, arg)
 	return &MockClientgetStringCall{Call: call}
 }
 
@@ -475,21 +476,21 @@ func (c *MockClientgetStringCall) Return(arg0 string, arg1 error) *MockClientget
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientgetStringCall) Do(f func(string, string) (string, error)) *MockClientgetStringCall {
+func (c *MockClientgetStringCall) Do(f func(context.Context, string, string) (string, error)) *MockClientgetStringCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientgetStringCall) DoAndReturn(f func(string, string) (string, error)) *MockClientgetStringCall {
+func (c *MockClientgetStringCall) DoAndReturn(f func(context.Context, string, string) (string, error)) *MockClientgetStringCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // getStringSlice mocks base method.
-func (m *MockClient) getStringSlice(method string, args ...string) ([]string, error) {
+func (m *MockClient) getStringSlice(ctx context.Context, method string, args ...string) ([]string, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{method}
+	varargs := []any{ctx, method}
 	for _, a := range args {
 		varargs = append(varargs, a)
 	}
@@ -500,9 +501,9 @@ func (m *MockClient) getStringSlice(method string, args ...string) ([]string, er
 }
 
 // getStringSlice indicates an expected call of getStringSlice.
-func (mr *MockClientMockRecorder) getStringSlice(method any, args ...any) *MockClientgetStringSliceCall {
+func (mr *MockClientMockRecorder) getStringSlice(ctx, method any, args ...any) *MockClientgetStringSliceCall {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{method}, args...)
+	varargs := append([]any{ctx, method}, args...)
 	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "getStringSlice", reflect.TypeOf((*MockClient)(nil).getStringSlice), varargs...)
 	return &MockClientgetStringSliceCall{Call: call}
 }
@@ -519,21 +520,21 @@ func (c *MockClientgetStringSliceCall) Return(arg0 []string, arg1 error) *MockCl
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientgetStringSliceCall) Do(f func(string, ...string) ([]string, error)) *MockClientgetStringSliceCall {
+func (c *MockClientgetStringSliceCall) Do(f func(context.Context, string, ...string) ([]string, error)) *MockClientgetStringSliceCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientgetStringSliceCall) DoAndReturn(f func(string, ...string) ([]string, error)) *MockClientgetStringSliceCall {
+func (c *MockClientgetStringSliceCall) DoAndReturn(f func(context.Context, string, ...string) ([]string, error)) *MockClientgetStringSliceCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
 
 // multicallByHash mocks base method.
-func (m *MockClient) multicallByHash(infoHash string, methods ...string) ([]any, error) {
+func (m *MockClient) multicallByHash(ctx context.Context, infoHash string, methods ...string) ([]any, error) {
 	m.ctrl.T.Helper()
-	varargs := []any{infoHash}
+	varargs := []any{ctx, infoHash}
 	for _, a := range methods {
 		varargs = append(varargs, a)
 	}
@@ -544,9 +545,9 @@ func (m *MockClient) multicallByHash(infoHash string, methods ...string) ([]any,
 }
 
 // multicallByHash indicates an expected call of multicallByHash.
-func (mr *MockClientMockRecorder) multicallByHash(infoHash any, methods ...any) *MockClientmulticallByHashCall {
+func (mr *MockClientMockRecorder) multicallByHash(ctx, infoHash any, methods ...any) *MockClientmulticallByHashCall {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{infoHash}, methods...)
+	varargs := append([]any{ctx, infoHash}, methods...)
 	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "multicallByHash", reflect.TypeOf((*MockClient)(nil).multicallByHash), varargs...)
 	return &MockClientmulticallByHashCall{Call: call}
 }
@@ -563,13 +564,13 @@ func (c *MockClientmulticallByHashCall) Return(arg0 []any, arg1 error) *MockClie
 }
 
 // Do rewrite *gomock.Call.Do
-func (c *MockClientmulticallByHashCall) Do(f func(string, ...string) ([]any, error)) *MockClientmulticallByHashCall {
+func (c *MockClientmulticallByHashCall) Do(f func(context.Context, string, ...string) ([]any, error)) *MockClientmulticallByHashCall {
 	c.Call = c.Call.Do(f)
 	return c
 }
 
 // DoAndReturn rewrite *gomock.Call.DoAndReturn
-func (c *MockClientmulticallByHashCall) DoAndReturn(f func(string, ...string) ([]any, error)) *MockClientmulticallByHashCall {
+func (c *MockClientmulticallByHashCall) DoAndReturn(f func(context.Context, string, ...string) ([]any, error)) *MockClientmulticallByHashCall {
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }

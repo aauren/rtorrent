@@ -1,6 +1,7 @@
 package rtorrent
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,7 +32,7 @@ func TestDownloadServiceLists(t *testing.T) {
 	tests := []struct {
 		name   string
 		filter string
-		call   func(*DownloadService) ([]string, error)
+		call   func(*DownloadService, context.Context) ([]string, error)
 	}{
 		{"all", "", (*DownloadService).All},
 		{"started", "started", (*DownloadService).Started},
@@ -56,7 +57,7 @@ func TestDownloadServiceLists(t *testing.T) {
 
 			ds := &DownloadService{C: testClient(t, downloadList, wantParams, testDownloads)}
 
-			got, err := tt.call(ds)
+			got, err := tt.call(ds, t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, testDownloads, got)
 		})
@@ -70,7 +71,7 @@ func TestDownloadServiceViewSize(t *testing.T) {
 
 	ds := &DownloadService{C: testClient(t, "view.size", []string{"", customView}, 22)}
 
-	got, err := ds.ViewSize(customView)
+	got, err := ds.ViewSize(t.Context(), customView)
 	require.NoError(t, err)
 	assert.Equal(t, 22, got)
 }
@@ -101,7 +102,7 @@ func TestDownloadServiceViewSizeReplyTypes(t *testing.T) {
 					tt.value)
 			})}
 
-			got, err := ds.ViewSize("default")
+			got, err := ds.ViewSize(t.Context(), "default")
 			require.ErrorIs(t, err, tt.wantErr)
 			assert.Equal(t, tt.want, got)
 		})
@@ -131,7 +132,7 @@ func TestDownloadServiceViewSizePassesOnFaults(t *testing.T) {
 </struct></value></fault></methodResponse>`)
 	})}
 
-	_, err := ds.ViewSize("default")
+	_, err := ds.ViewSize(t.Context(), "default")
 	require.ErrorIs(t, err, ErrUnsupportedMethod)
 	require.NotErrorIs(t, err, ErrBadData)
 	var fault xmlrpc.FaultError
@@ -180,7 +181,7 @@ func TestDownloadServiceViewSizes(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = c.Close() })
 
-	got, err := (&DownloadService{C: c}).ViewSizes(views...)
+	got, err := (&DownloadService{C: c}).ViewSizes(t.Context(), views...)
 	require.NoError(t, err)
 	assert.Equal(t, sizes, got)
 	require.Len(t, requests, 1)
@@ -243,7 +244,7 @@ func TestDownloadServiceViewSizesFailures(t *testing.T) {
 				_, _ = io.WriteString(w, tt.reply)
 			})}
 
-			got, err := ds.ViewSizes("default", badView)
+			got, err := ds.ViewSizes(t.Context(), "default", badView)
 			assert.Nil(t, got, "partial results must not be returned")
 			require.ErrorIs(t, err, tt.wantErr)
 			require.ErrorContains(t, err, tt.wantText)
@@ -263,7 +264,7 @@ func TestDownloadServiceViewSizesWithoutViews(t *testing.T) {
 	// The mock fails the test on any call, so this also proves that we don't make a request
 	ds := &DownloadService{C: NewMockClient(gomock.NewController(t))}
 
-	got, err := ds.ViewSizes()
+	got, err := ds.ViewSizes(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, []int{}, got)
 }
@@ -274,7 +275,7 @@ func TestDownloadServiceCountersByInfoHash(t *testing.T) {
 	tests := []struct {
 		name   string
 		method string
-		call   func(*DownloadService, string) (int, error)
+		call   func(*DownloadService, context.Context, string) (int, error)
 	}{
 		{"download rate", "d.down.rate", (*DownloadService).DownloadRate},
 		{"download total", "d.down.total", (*DownloadService).DownloadTotal},
@@ -288,7 +289,7 @@ func TestDownloadServiceCountersByInfoHash(t *testing.T) {
 
 			ds := &DownloadService{C: testClient(t, tt.method, []string{testInfoHash}, testBytes)}
 
-			got, err := tt.call(ds, testInfoHash)
+			got, err := tt.call(ds, t.Context(), testInfoHash)
 			require.NoError(t, err)
 			assert.Equal(t, testBytes, got)
 		})
@@ -302,7 +303,7 @@ func TestDownloadServiceBaseFilename(t *testing.T) {
 
 	ds := &DownloadService{C: testClient(t, "d.base_filename", []string{testInfoHash}, wantName)}
 
-	got, err := ds.BaseFilename(testInfoHash)
+	got, err := ds.BaseFilename(t.Context(), testInfoHash)
 	require.NoError(t, err)
 	assert.Equal(t, wantName, got)
 }
@@ -314,25 +315,27 @@ func TestDownloadServiceCommands(t *testing.T) {
 		name       string
 		method     string
 		wantParams []string
-		call       func(*DownloadService) error
+		call       func(*DownloadService, context.Context) error
 	}{
-		{"start", "d.start", []string{testInfoHash}, func(s *DownloadService) error { return s.Start(testInfoHash) }},
-		{"stop", "d.stop", []string{testInfoHash}, func(s *DownloadService) error { return s.Stop(testInfoHash) }},
-		{"open", "d.open", []string{testInfoHash}, func(s *DownloadService) error { return s.Open(testInfoHash) }},
-		{"close", "d.close", []string{testInfoHash}, func(s *DownloadService) error { return s.Close(testInfoHash) }},
-		{"erase", "d.erase", []string{testInfoHash}, func(s *DownloadService) error { return s.Erase(testInfoHash) }},
-		{"check hash", "d.check_hash", []string{testInfoHash}, func(s *DownloadService) error { return s.CheckHash(testInfoHash) }},
+		{"start", "d.start", []string{testInfoHash}, func(s *DownloadService, ctx context.Context) error { return s.Start(ctx, testInfoHash) }},
+		{"stop", "d.stop", []string{testInfoHash}, func(s *DownloadService, ctx context.Context) error { return s.Stop(ctx, testInfoHash) }},
+		{"open", "d.open", []string{testInfoHash}, func(s *DownloadService, ctx context.Context) error { return s.Open(ctx, testInfoHash) }},
+		{"close", "d.close", []string{testInfoHash}, func(s *DownloadService, ctx context.Context) error { return s.Close(ctx, testInfoHash) }},
+		{"erase", "d.erase", []string{testInfoHash}, func(s *DownloadService, ctx context.Context) error { return s.Erase(ctx, testInfoHash) }},
+		{"check hash", "d.check_hash", []string{testInfoHash}, func(s *DownloadService, ctx context.Context) error { return s.CheckHash(ctx, testInfoHash) }},
 		{
 			"set directory", "d.directory.set", []string{testInfoHash, "/data/label"},
-			func(s *DownloadService) error { return s.SetDirectory(testInfoHash, "/data/label") },
+			func(s *DownloadService, ctx context.Context) error {
+				return s.SetDirectory(ctx, testInfoHash, "/data/label")
+			},
 		},
 		{
 			"set message", "d.message.set", []string{testInfoHash, "hi"},
-			func(s *DownloadService) error { return s.SetMessage(testInfoHash, "hi") },
+			func(s *DownloadService, ctx context.Context) error { return s.SetMessage(ctx, testInfoHash, "hi") },
 		},
 		{
 			"set custom1", "d.custom1.set", []string{testInfoHash, "tv"},
-			func(s *DownloadService) error { return s.SetCustom1(testInfoHash, "tv") },
+			func(s *DownloadService, ctx context.Context) error { return s.SetCustom1(ctx, testInfoHash, "tv") },
 		},
 	}
 
@@ -341,7 +344,7 @@ func TestDownloadServiceCommands(t *testing.T) {
 			t.Parallel()
 
 			ds := &DownloadService{C: testClient(t, tt.method, tt.wantParams, 0)}
-			require.NoError(t, tt.call(ds))
+			require.NoError(t, tt.call(ds, t.Context()))
 		})
 	}
 }
@@ -350,8 +353,8 @@ func TestDownloadServiceCommandsRequireInfoHash(t *testing.T) {
 	t.Parallel()
 
 	ds := &DownloadService{C: &XMLRPCClient{}}
-	require.ErrorIs(t, ds.Erase(""), ErrBadData)
-	require.ErrorIs(t, ds.SetDirectory("", "/tmp"), ErrBadData)
+	require.ErrorIs(t, ds.Erase(t.Context(), ""), ErrBadData)
+	require.ErrorIs(t, ds.SetDirectory(t.Context(), "", "/tmp"), ErrBadData)
 }
 
 func TestDownloadServiceDetails(t *testing.T) {
@@ -360,9 +363,9 @@ func TestDownloadServiceDetails(t *testing.T) {
 	mockClient := NewMockClient(gomock.NewController(t))
 	ds := &DownloadService{C: mockClient}
 
-	mockClient.EXPECT().multicallByHash(testInfoHash, testMethod, "d.complete=").Return([]any{testName, int64(1)}, nil)
+	mockClient.EXPECT().multicallByHash(gomock.Any(), testInfoHash, testMethod, "d.complete=").Return([]any{testName, int64(1)}, nil)
 
-	got, err := ds.DownloadDetails(testInfoHash, []string{testMethod, "d.complete="})
+	got, err := ds.DownloadDetails(t.Context(), testInfoHash, []string{testMethod, "d.complete="})
 	require.NoError(t, err)
 	assert.Equal(t, []any{testName, int64(1)}, got)
 }
@@ -375,10 +378,10 @@ func TestDownloadServiceWithDetails(t *testing.T) {
 	ds := &DownloadService{C: mockClient}
 
 	// DownloadWithDetails always prepends "default" to the caller's commands
-	mockClient.EXPECT().getSliceSlice(downloadListMultiCall, "default", "d.name=").
+	mockClient.EXPECT().getSliceSlice(gomock.Any(), downloadListMultiCall, "default", "d.name=").
 		Return([][]any{{testName}}, nil)
 
-	got, err := ds.DownloadWithDetails([]string{"d.name="})
+	got, err := ds.DownloadWithDetails(t.Context(), []string{"d.name="})
 	require.NoError(t, err)
 	assert.Equal(t, [][]any{{testName}}, got)
 }
@@ -389,17 +392,17 @@ func TestDownloadServiceSetPriority(t *testing.T) {
 	mockClient := NewMockClient(gomock.NewController(t))
 	ds := &DownloadService{C: mockClient}
 
-	mockClient.EXPECT().Call("d.priority.set", testInfoHash, int(PriorityHigh)).Return(int64(0), nil)
+	mockClient.EXPECT().Call(gomock.Any(), "d.priority.set", testInfoHash, int(PriorityHigh)).Return(int64(0), nil)
 
-	require.NoError(t, ds.SetPriority(testInfoHash, PriorityHigh))
-	require.ErrorIs(t, ds.SetPriority("", PriorityHigh), ErrBadData)
+	require.NoError(t, ds.SetPriority(t.Context(), testInfoHash, PriorityHigh))
+	require.ErrorIs(t, ds.SetPriority(t.Context(), "", PriorityHigh), ErrBadData)
 }
 
 func TestDownloadServiceUpdatePriorities(t *testing.T) {
 	t.Parallel()
 
 	ds := &DownloadService{C: testClient(t, "d.update_priorities", []string{testInfoHash}, 0)}
-	require.NoError(t, ds.UpdatePriorities(testInfoHash))
+	require.NoError(t, ds.UpdatePriorities(t.Context(), testInfoHash))
 }
 
 func TestDownloadServiceLoadRaw(t *testing.T) {
@@ -425,9 +428,9 @@ func TestDownloadServiceLoadRaw(t *testing.T) {
 			t.Parallel()
 
 			mockClient := NewMockClient(gomock.NewController(t))
-			mockClient.EXPECT().Call(tt.method, tt.wantArgs...).Return(int64(0), nil)
+			mockClient.EXPECT().Call(gomock.Any(), tt.method, tt.wantArgs...).Return(int64(0), nil)
 
-			require.NoError(t, (&DownloadService{C: mockClient}).LoadRaw(data, tt.start, tt.commands...))
+			require.NoError(t, (&DownloadService{C: mockClient}).LoadRaw(t.Context(), data, tt.start, tt.commands...))
 		})
 	}
 }
@@ -435,5 +438,5 @@ func TestDownloadServiceLoadRaw(t *testing.T) {
 func TestDownloadServiceLoadRawRequiresData(t *testing.T) {
 	t.Parallel()
 
-	require.ErrorIs(t, (&DownloadService{C: &XMLRPCClient{}}).LoadRaw(nil, true), ErrBadData)
+	require.ErrorIs(t, (&DownloadService{C: &XMLRPCClient{}}).LoadRaw(t.Context(), nil, true), ErrBadData)
 }

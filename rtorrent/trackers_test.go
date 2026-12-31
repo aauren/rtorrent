@@ -1,7 +1,6 @@
 package rtorrent
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -201,7 +200,7 @@ func TestTrackerService_TrackerWithDetails(t *testing.T) {
 		fields := []TrackerField{FieldID, FieldURL}
 		xmlRPCFields := []string{ti.String(), FieldID.AsXMLRPCArgument(), FieldURL.AsXMLRPCArgument()}
 
-		mockClient.EXPECT().getSliceSliceByHash("t.multicall", xmlRPCFields).Return([][]any{{testID, testURL}}, nil)
+		mockClient.EXPECT().getSliceSliceByHash(gomock.Any(), "t.multicall", xmlRPCFields).Return([][]any{{testID, testURL}}, nil)
 
 		tracker, err := ts.TrackerWithDetails(t.Context(), ti, fields)
 		require.NoError(t, err)
@@ -219,7 +218,7 @@ func TestTrackerService_TrackerWithDetails(t *testing.T) {
 		fields := []TrackerField{FieldID, FieldURL}
 		xmlRPCFields := []string{ti.InfoHash, FieldID.AsXMLRPCArgument(), FieldURL.AsXMLRPCArgument()}
 
-		mockClient.EXPECT().getSliceSliceByHash("t.multicall", xmlRPCFields).
+		mockClient.EXPECT().getSliceSliceByHash(gomock.Any(), "t.multicall", xmlRPCFields).
 			Return([][]any{{testID, testURL}, {"test_id2", "test_url2"}}, nil)
 
 		tracker, err := ts.TrackerWithDetails(t.Context(), ti, fields)
@@ -252,51 +251,6 @@ func TestTrackerService_TrackerWithDetails(t *testing.T) {
 		require.ErrorIs(t, err, ErrUnknownField)
 		require.Len(t, tracker, 1)
 		assert.Equal(t, ti, tracker[0].TrackerIndex())
-	})
-}
-
-func TestTrackerService_contextWrapGetSliceSliceByHash(t *testing.T) {
-	t.Parallel()
-
-	t.Run("ensure that the general flow of logic is correct for contextWrapGetSliceSliceByHash", func(t *testing.T) {
-		t.Parallel()
-
-		mockClient := NewMockClient(gomock.NewController(t))
-		ts := &TrackerService{C: mockClient}
-
-		method := "test_method"
-		args := []string{"arg1", "arg2"}
-
-		mockClient.EXPECT().getSliceSliceByHash(method, args).Return([][]any{{"result"}}, nil)
-
-		result, err := ts.contextWrapGetSliceSliceByHash(t.Context(), method, args...)
-		require.NoError(t, err)
-		assert.Equal(t, [][]any{{"result"}}, result)
-	})
-
-	t.Run("ensure that the contextWrapGetSliceSliceByHash returns immediately with an error if the context is cancelled", func(t *testing.T) {
-		t.Parallel()
-
-		mockClient := NewMockClient(gomock.NewController(t))
-		ts := &TrackerService{C: mockClient}
-
-		// Cancelling frees the caller but not the in-flight request, so we expect the call and wait for it rather
-		// than letting it land on the mock after the controller has finished
-		called := make(chan struct{})
-		mockClient.EXPECT().getSliceSliceByHash(gomock.Any(), gomock.Any(), gomock.Any()).
-			DoAndReturn(func(string, ...string) ([][]any, error) {
-				close(called)
-				return nil, nil
-			})
-
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-
-		result, err := ts.contextWrapGetSliceSliceByHash(ctx, "test_method", "arg1", "arg2")
-		assert.Nil(t, result)
-		require.ErrorIs(t, err, context.Canceled)
-
-		<-called
 	})
 }
 
